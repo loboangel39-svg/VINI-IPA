@@ -1477,6 +1477,7 @@ async function verifyAppAuth(request, env) {
     const parts = token.split('.');
     if (parts.length !== 3) return { valid: false };
     const payload = JSON.parse(atob(parts[1]));
+    if (payload.purpose === 'app_refresh') return { valid: false };
     if (payload.exp <= Date.now()) return { valid: false };
 
     const secret = env.JWT_SECRET || 'vini-jwt-secret-change-me';
