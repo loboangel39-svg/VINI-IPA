@@ -105,6 +105,9 @@ final class LoginManager {
                 if let token = json["token"] as? String {
                     KeychainManager.shared.saveAuthToken(token)
                 }
+                if let refreshToken = json["refreshToken"] as? String {
+                    KeychainManager.shared.saveRefreshToken(refreshToken)
+                }
                 
                 // Guardar username en Keychain
                 if let username = json["username"] as? String {
@@ -264,9 +267,31 @@ final class LoginManager {
             }
             DispatchQueue.main.async {
                 let reportedAccess = (json["access"] as? [String: Any])?["status"] as? String ?? "legacy"
+                if let refreshToken = json["refreshToken"] as? String {
+                    KeychainManager.shared.saveRefreshToken(refreshToken)
+                }
                 print("[AUTH] session access state=\(reportedAccess)")
                 completion(.valid(licenseExpiresAt: licenseExpiresAt, licensePlan: licensePlan, accessState: accessState))
             }
+        }.resume()
+    }
+
+    static func refreshStoredSession(completion: @escaping (Date?) -> Void) {
+        guard let refreshToken = KeychainManager.shared.loadRefreshToken(),
+              let url = URL(string: "\(workerURL)/api/app/session/refresh") else { completion(nil); return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 10
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["refreshToken": refreshToken])
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let token = json["token"] as? String,
+                  let expires = parseISO8601Date(json["expiresAt"] as? String) else { DispatchQueue.main.async { completion(nil) }; return }
+            KeychainManager.shared.saveAuthToken(token)
+            if let replacement = json["refreshToken"] as? String { KeychainManager.shared.saveRefreshToken(replacement) }
+            DispatchQueue.main.async { completion(expires) }
         }.resume()
     }
 

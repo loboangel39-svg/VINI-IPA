@@ -15,6 +15,7 @@ final class KeychainManager {
     private let licenseKeyKey = "vini_license_key"
     private let hwidKey = "vini_hwid"
     private let authTokenKey = "vini_auth_token"
+    private let refreshTokenKey = "vini_refresh_token"
     private let usernameKey = "vini_username"
     
     // MARK: - Save
@@ -29,6 +30,10 @@ final class KeychainManager {
     
     func saveAuthToken(_ value: String) {
         save(key: authTokenKey, value: value)
+    }
+
+    func saveRefreshToken(_ value: String) {
+        save(key: refreshTokenKey, value: value)
     }
     
     func saveUsername(_ value: String) {
@@ -48,6 +53,10 @@ final class KeychainManager {
     func loadAuthToken() -> String? {
         return load(key: authTokenKey)
     }
+
+    func loadRefreshToken() -> String? {
+        return load(key: refreshTokenKey)
+    }
     
     func loadUsername() -> String? {
         return load(key: usernameKey)
@@ -59,11 +68,13 @@ final class KeychainManager {
         delete(key: licenseKeyKey)
         delete(key: hwidKey)
         delete(key: authTokenKey)
+        delete(key: refreshTokenKey)
         delete(key: usernameKey)
     }
     
     func deleteAuthToken() {
         delete(key: authTokenKey)
+        delete(key: refreshTokenKey)
     }
 
     /// Removes credentials that could silently reactivate a revoked binding.

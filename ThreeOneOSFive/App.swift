@@ -240,6 +240,12 @@ struct ThreeOneOSFiveApp: App {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 60_000_000_000)
             guard !Task.isCancelled, isLoggedIn else { continue }
+            await withCheckedContinuation { continuation in
+                TokenRefreshManager.shared.refreshIfNeeded { expiresAt in
+                    if let expiresAt { sessionExpiresAt = expiresAt.timeIntervalSince1970 }
+                    continuation.resume()
+                }
+            }
             await checkSessionValidityAsync()
         }
     }

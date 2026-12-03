@@ -13,6 +13,8 @@ final class TokenRefreshManager {
     static let shared = TokenRefreshManager()
     
     private init() {}
+    private let lock = NSLock()
+    private var refreshInFlight = false
     
     /// Procesa la respuesta HTTP y si contiene un nuevo token, lo guarda en el Keychain.
     /// Debe llamarse después de cada request exitoso a la API.
@@ -32,5 +34,29 @@ final class TokenRefreshManager {
     func handleTokenRefresh(from response: URLResponse) {
         guard let httpResponse = response as? HTTPURLResponse else { return }
         handleTokenRefresh(from: httpResponse)
+    }
+
+    /// Renueva preventivamente el access token, como máximo una vez a la vez.
+    func refreshIfNeeded(completion: @escaping (Date?) -> Void) {
+        guard let token = KeychainManager.shared.loadAuthToken(),
+              let payload = Self.payload(from: token),
+              let exp = payload["exp"] as? Double else { completion(nil); return }
+        guard exp - Date().timeIntervalSince1970 * 1000 <= 6 * 60 * 60 * 1000 else { completion(nil); return }
+        lock.lock()
+        guard !refreshInFlight else { lock.unlock(); completion(nil); return }
+        refreshInFlight = true
+        lock.unlock()
+        LoginManager.refreshStoredSession { [weak self] date in
+            self?.lock.lock(); self?.refreshInFlight = false; self?.lock.unlock()
+            completion(date)
+        }
+    }
+
+    private static func payload(from token: String) -> [String: Any]? {
+        let parts = token.split(separator: ".")
+        guard parts.count == 3,
+              let data = Data(base64Encoded: String(parts[1])) ?? Data(base64Encoded: String(parts[1]) + "=="),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return json
     }
 }

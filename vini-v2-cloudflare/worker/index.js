@@ -1222,12 +1222,16 @@ export default {
       if (path === '/api/app/validate-license' && method === 'POST') {
         return handleAppValidateLicense(request, env, corsHeaders);
       }
+      if (path === '/api/app/session/refresh' && method === 'POST') {
+        return handleAppSessionRefresh(request, env, corsHeaders);
+      }
       if (path === '/api/app/session' && method === 'GET') {
         const auth = await verifyAppAuth(request, env);
         if (!auth.valid) return Response.json({ valid: false, error: 'Session revoked' }, { status: 401, headers: corsHeaders });
         const response = {
           valid: true,
-          licenseExpiresAt: auth.user.license_expires_at || null
+          licenseExpiresAt: auth.user.license_expires_at || null,
+          refreshToken: await createJWT({ purpose: 'app_refresh', userId: auth.user.id, licenseKey: auth.payload.licenseKey, hwid: auth.user.hwid, sessionVersion: Number(auth.user.session_version || 1), exp: Date.now() + 30 * 86400000 }, env)
         };
         if (isPlanContractEnabled(request, auth.user)) {
           response.licensePlan = auth.user.license_plan;
@@ -1491,7 +1495,7 @@ async function verifyAppAuth(request, env) {
     if (!payload.hwid || !user.hwid || payload.hwid !== user.hwid) return { valid: false };
     if (user.license_expires_at && new Date() >= new Date(user.license_expires_at) && !isAccessStateClient(request, user)) return { valid: false };
 
-    return { valid: true, userId: payload.userId, hwid: payload.hwid, user };
+    return { valid: true, userId: payload.userId, hwid: payload.hwid, payload, user };
   } catch {
     return { valid: false };
   }
@@ -1566,6 +1570,7 @@ async function handleAppValidateLicense(request, env, headers) {
   // Generar token de sesión (24h)
   const exp = Date.now() + 86400000; // 24 horas
   const token = await createJWT({ userId: user.id, licenseKey, hwid, sessionVersion: Number(user.session_version || 1), exp }, env);
+  const refreshToken = await createJWT({ purpose: 'app_refresh', userId: user.id, licenseKey, hwid, sessionVersion: Number(user.session_version || 1), exp: Date.now() + 30 * 86400000 }, env);
 
   // Registrar actividad
   await logActivity(env, 'app_login', `User ${user.username} logged in`);
@@ -1573,6 +1578,7 @@ async function handleAppValidateLicense(request, env, headers) {
   return Response.json({
     valid: true,
     token,
+    refreshToken,
     expiresAt: new Date(exp).toISOString(),
     username: user.username,
     isPremium: !!user.is_premium,
@@ -1580,6 +1586,40 @@ async function handleAppValidateLicense(request, env, headers) {
     ...(isPlanContractEnabled(request, user) ? { licensePlan: user.license_plan } : {}),
     ...(access ? { access, licenseExpiresAt: access.licenseExpiresAt } : {}),
   }, { headers });
+}
+
+async function handleAppSessionRefresh(request, env, headers) {
+  let body;
+  try { body = await request.json(); } catch { return Response.json({ valid: false, code: 'SESSION_REVOKED' }, { status: 401, headers }); }
+  const refreshToken = body?.refreshToken;
+  const verified = await verifyRefreshToken(refreshToken, env);
+  if (!verified.valid) return Response.json({ valid: false, code: verified.code || 'SESSION_REVOKED' }, { status: 401, headers });
+  const user = verified.user;
+  const access = await getAccessState(env, user, true);
+  if (access.status === 'expired' || access.status === 'unauthorized') {
+    return Response.json({ valid: false, code: 'LICENSE_EXPIRED' }, { status: 403, headers });
+  }
+  const exp = Date.now() + 86400000;
+  const token = await createJWT({ userId: user.id, licenseKey: verified.payload.licenseKey, hwid: user.hwid, sessionVersion: Number(user.session_version || 1), exp }, env);
+  const replacement = await createJWT({ purpose: 'app_refresh', userId: user.id, licenseKey: verified.payload.licenseKey, hwid: user.hwid, sessionVersion: Number(user.session_version || 1), exp: Date.now() + 30 * 86400000 }, env);
+  return Response.json({ valid: true, token, refreshToken: replacement, expiresAt: new Date(exp).toISOString(), licenseExpiresAt: user.license_expires_at || null, access }, { headers });
+}
+
+async function verifyRefreshToken(token, env) {
+  try {
+    if (!token) return { valid: false, code: 'SESSION_REVOKED' };
+    const parts = token.split('.');
+    if (parts.length !== 3) return { valid: false, code: 'SESSION_REVOKED' };
+    const payload = JSON.parse(atob(parts[1]));
+    if (payload.purpose !== 'app_refresh' || payload.exp <= Date.now()) return { valid: false, code: 'SESSION_REVOKED' };
+    const secret = env.JWT_SECRET || 'vini-jwt-secret-change-me';
+    if (await hmacSign(`${parts[0]}.${parts[1]}`, secret) !== parts[2]) return { valid: false, code: 'SESSION_REVOKED' };
+    const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(payload.userId).first();
+    if (!user || !user.is_active || user.is_blocked || !user.hwid || user.hwid !== payload.hwid) return { valid: false, code: 'HWID_UNLINKED' };
+    if (Number(payload.sessionVersion) !== Number(user.session_version || 1)) return { valid: false, code: 'SESSION_REVOKED' };
+    if (user.license_expires_at && Date.now() >= new Date(user.license_expires_at).getTime()) return { valid: false, code: 'LICENSE_EXPIRED' };
+    return { valid: true, payload, user };
+  } catch { return { valid: false, code: 'SESSION_REVOKED' }; }
 }
 
 function isPlanContractEnabled(request, user) {
