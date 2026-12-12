@@ -94,9 +94,10 @@ jobs:
           echo "=== Arquitectura ==="
           file "$APP_PATH/VINI"
           
-          # Generar IPA utilizando xcrun
+          # Generar IPA utilizando xcrun con DEVELOPER_DIR explícito
           echo "=== Generando IPA sin firmar ==="
-          xcrun -sdk iphoneos -v PackageApplication -v "$APP_PATH" -o output/VINI-IPA-Phase9-Unsigned.ipa
+          DEVELOPER_DIR="/Applications/Xcode_26.6.app/Contents/Developer"
+          xcrun -sdk iphoneos -v DEVELOPER_DIR="$DEVELOPER_DIR" PackageApplication -v "$APP_PATH" -o output/VINI-IPA-Phase9-Unsigned.ipa
           
           # Verificar resultado
           echo "=== IPA generada ==="
