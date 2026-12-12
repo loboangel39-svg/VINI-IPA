@@ -96,7 +96,7 @@ jobs:
           
           # Generar IPA utilizando xcrun
           echo "=== Generando IPA sin firmar ==="
-          xcrun -logos PackageApplication -v "$APP_PATH" -o output/VINI-IPA-Phase9-Unsigned.ipa
+          xcrun -sdk iphoneos -v PackageApplication -v "$APP_PATH" -o output/VINI-IPA-Phase9-Unsigned.ipa
           
           # Verificar resultado
           echo "=== IPA generada ==="
