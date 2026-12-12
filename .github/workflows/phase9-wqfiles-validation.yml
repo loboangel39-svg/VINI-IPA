@@ -26,6 +26,7 @@ jobs:
       # ============================================================
       - name: Validate Xcode environment
         run: |
+          export DEVELOPER_DIR=/Applications/Xcode_26.app/Contents/Developer
           xcode-select --print-path
           xcodebuild -version
           swift --version
