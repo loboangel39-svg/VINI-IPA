@@ -94,7 +94,7 @@ jobs:
           echo "=== Arquitectura ==="
           file "$APP_PATH/VINI"
           
-          # Generar IPA sin firma (método estándar: zip; PackageApplication obsoleta)
+          # Generar IPA sin firma (método estándar actual; PackageApplication obsoleta en Xcode 26+)
           echo "=== Generando IPA sin firmar ==="
           mkdir -p output/Payload
           cp -R "$APP_PATH" output/Payload/
