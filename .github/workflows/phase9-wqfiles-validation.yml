@@ -98,10 +98,8 @@ jobs:
           echo "=== Generando IPA sin firmar ==="
           mkdir -p output/Payload
           cp -R "$APP_PATH" output/Payload/
-          cd output
-          zip -r ../VINI-IPA-Phase9-Unsigned.ipa Payload
+          zip -r output/VINI-IPA-Phase9-Unsigned.ipa Payload
           rm -rf output/Payload
-          cd ..
           
           # Verificar resultado
           echo "=== IPA generada ==="
