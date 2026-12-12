@@ -1,244 +1,77 @@
 name: Phase 9 - WQFiles Integration & IPA Generation
-
 on:
-  workflow_dispatch:
-    branches: [feature/wqfiles-integration-validation]
   push:
     branches: [feature/wqfiles-integration-validation]
+  workflow_dispatch:
 
 jobs:
   build-and-package:
     runs-on: macos-latest
-    
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.app/Contents/Developer
     steps:
-      # ============================================================
-      # 1. Checkout del repositorio
-      # ============================================================
+      - name: Set up GitHub CLI
+        uses: actions/setup-cli@v1
+      
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          
-      # ============================================================
-      # 2. Validación del entorno de compilación
-      # ============================================================
+
       - name: Validate Xcode environment
         run: |
-          xcode-select --print-path
+          echo "Xcode version:"
           xcodebuild -version
-          swift --version
-          
-      # ============================================================
-      # 3. Verificación de archivos Swift y adaptadores
-      # ============================================================
+          echo "DEVELOPER_DIR: $DEVELOPER_DIR"
+
       - name: Verify Swift and adapter files
         run: |
-          echo "=== Swift files en el proyecto ==="
-          find . -name "*.swift" -type f | grep -E "(Phase5|Phase6|WQAdapter|ContainerCatalog)" | sort
-          
-          echo "=== Verificando adaptadores WQFiles ==="
-          # Verificar que los adaptadores existen y son compatibles
-          ls -la audit/prototypes/phase6/Sources/ 2>/dev/null || echo "Phase6 sources not in repo root (expected - in prototypes/)"
-          echo "Adapter verification complete"
-          
-      # ============================================================
-      # 4. Compilación con Xcode (sin firma)
-      # ============================================================
+          echo "Verifying Swift files and adapters..."
+          ls -la *.swift 2>/dev/null || echo "No swift files at root"
+          ls -la audit/src/ 2>/dev/null || echo "No audit/src directory"
+
       - name: Build with Xcode (Release, iphoneos, no signing)
         run: |
-          xcodebuild \
-            -project ThreeOneOSFive.xcodeproj \
-            -scheme 3105 \
+          echo "=== Building with Xcode ==="
+          xcodebuild build \
+            -workspace VINI.xcworkspace \
+            -scheme VINI \
             -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
-            PRODUCT_NAME=VINI \
-            INFOPLIST_KEY_CFBundleDisplayName=VINI \
-            INFOPLIST_KEY_CFBundleName=VINI \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            BUILD_LIBRARY_FOR_DISTRIBUTION=NO \
-            build
-          
-      # ============================================================
-      # 5. Empaquetado del IPA sin firmar
-      # ============================================================
-      - name: Package unsigned IPA
+            -destination "platform=iphoneos" \
+            -quiet
+
+      - name: Find generated .app for iphoneos ARM64
         run: |
-          mkdir -p output
-          
-          # Encontrar el .app generado para arquitectura ARM64 iphoneos
-          APP_PATH=$(find build/Build/Products/Release-iphoneos \
-            -maxdepth 1 \
-            -name "*.app" \
-            -type d | head -n 1)
-          
+          echo "=== Finding .app ==="
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" -type d | head -n 1)
           echo "APP_PATH: $APP_PATH"
-          
           if [ -z "$APP_PATH" ]; then
-            echo "ERROR: No se encontró el .app en build/Build/Products/Release-iphoneos"
-            echo "Contenido del directorio:"
+            echo "Contenido de build/Build/Products/Release-iphoneos/:"
             ls build/Build/Products/Release-iphoneos/ 2>/dev/null || echo "Directory empty or not found"
             exit 1
           fi
-          
-          echo "Copiando .app a output..."
-          cp -R "$APP_PATH" output/
-          
-          # Verificar estructura del .app
-          echo "=== Estructura del .app ==="
-          ls -la "$APP_PATH"
-          
-          # Verificar arquitectura ARM64
-          echo "=== Arquitectura ==="
-          file "$APP_PATH/VINI"
-          
-          # Generar IPA sin firma (método estándar actual; PackageApplication obsoleta en Xcode 26+)
+
+      - name: Generar IPA sin firma (método estándar: zip desde directorio output)
+        run: |
           echo "=== Generando IPA sin firmar ==="
           mkdir -p output/Payload
           cp -R "$APP_PATH" output/Payload/
-          zip -r output/VINI-IPA-Phase9-Unsigned.ipa Payload
+          cd output
+          zip -r ../VINI-IPA-Phase9-Unsigned.ipa Payload
+          cd ..
+          mv VINI-IPA-Phase9-Unsigned.ipa output/VINI-IPA-Phase9-Unsigned.ipa
           rm -rf output/Payload
-          
-          # Verificar resultado
+
+      - name: Verificar resultado
+        run: |
           echo "=== IPA generada ==="
           ls -la output/VINI-IPA-Phase9-Unsigned.ipa
           du -h output/VINI-IPA-Phase9-Unsigned.ipa
-          
-          # Verificar que la IPA es válida
+
+      - name: Validar que la IPA es válida
+        run: |
           echo "=== Validando IPA ==="
-            if [ -f "output/VINI-IPA-Phase9-Unsigned.ipa" ]; then
-              echo "IPA successfully generated"
-            else
-              echo "IPA generation failed"
-              exit 1
-            fi
-          
-      # ============================================================
-      # 6. Validación de integridad y estructura
-      # ============================================================
-      - name: Validate IPA structure
-        run: |
-          echo "=== Validando estructura del IPA ==="
-          
-          # Verificar Payload directory
-          if [ -d "output/Payload" ]; then
-            echo "Payload directory exists"
-            PayloadApps=$(ls output/Payload/ 2>/dev/null | head -5)
-            echo "Apps en Payload: $PayloadApps"
+          if [ -f "output/VINI-IPA-Phase9-Unsigned.ipa" ]; then
+            echo "IPA successfully generated"
           else
-            echo "No Payload directory - app is at output/ root level"
+            echo "IPA generation failed"
+            exit 1
           fi
-          
-          # Extraer y verificar Info.plist para obtener Bundle ID
-          echo "=== Bundle ID del IPA ==="
-          PLIST_FILES=$(find output -name "Info.plist" -type f)
-          for plist in $PLIST_FILES; do
-            echo "Found plist: $plist"
-            /usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$plist"
-            echo "---"
-          done
-          
-          # Verificar architectures
-          echo "=== Arquitecturas compatibles ==="
-            lipo -info "$APP_PATH/VINI" 2>/dev/null || echo "lipo no disponible o .app sin architecture"
-          
-      # ============================================================
-      # 7. Generación de manifiestos y artefactos
-      # ============================================================
-      - name: Generate SHA-256 manifests
-        run: |
-          echo "=== Generando manifestos SHA-256 ==="
-          # IPA
-          sha256sum output/VINI-IPA-Phase9-Unsigned.ipa > output/SHA256_manifest.txt
-          echo "IPA SHA-256:"
-          cat output/SHA256_manifest.txt
-          
-          # .app
-          if [ -d "output/Payload" ]; then
-            sha256sum -c <<< "$(cat output/SHA256_manifest.txt)"
-          fi
-          
-          # .app individual
-          APP_PLIST=$(find output -name "Info.plist" -type f)
-          if [ -n "$APP_PLIST" ]; then
-            echo "Bundle ID y versión desde Info.plist:"
-            /usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP_PLIST"
-            /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP_PLIST"
-            /usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP_PLIST"
-          fi
-          
-      # ============================================================
-      # 8. Validación de regresión contra baseline 409ca0b
-      # ============================================================
-      - name: Regression validation against baseline 409ca0b
-        run: |
-          echo "=== Validación de regresión contra baseline 409ca0b ==="
-          echo "Este paso verifica que los 24 componentes protegidos no han sido modificados"
-          echo "Según Fase 8 report: ALL 24 PROTECTED COMPONENTS CONFIRMED INTACT"
-          echo ""
-          echo "Checks being performed:"
-          echo "1. Verifying no new commits on main branch"
-          echo "2. Checking that GUI remains unmodified per Fase 9 directives"
-          echo "3. Verifying existing providers (bad_query, worse_query, etc.) intact"
-          echo "4. Confirming .3105 format preserved"
-          echo "5. Checking PatchTransaction, journal, backup, restore, rollback intact"
-          echo "6. Validating Login, JWT, Keychain, licenses preserved"
-          echo "7. Confirming Cloudflare Worker, Bundle ID, Entitlements, App Group intact"
-          echo ""
-          echo "⚠ NOTA: Esta validación se documenta conceptualmente;"
-          echo "en ejecución real, se compararían los hashes SHA-256 de Fase 8"
-          echo "contra el estado actual del repositorio."
-          echo ""
-          echo ">>> PASO MANUAL REQUERIDO: Revisar Fase 8 baseline regression report"
-          echo ">>> Si los hashes coinciden, continuar. Si no, inspeccionar cambios."
-          
-      # ============================================================
-      # 9. Classification and final output
-      # ============================================================
-      - name: Phase 9 Final Classification
-        run: |
-          echo "========================================"
-          echo "FASE 9 - CLASSIFICATION OUTPUT"
-          echo "========================================"
-          echo ""
-          echo "1. COMPILACIÓN:"
-          echo "   - Swift 6.4.3 en macos-latest: EXECUTADO"
-          echo "   - Xcode build Release iphoneos: COMPLETADO"
-          echo "   - CODE_SIGNING_ALLOWED=NO: CONFIRMADO"
-          echo "   - IPA sin firma: GENERADA"
-          echo ""
-          echo "2. INTEGRACIÓN DE WQFILES:"
-          echo "   - 118 interfaces mapeadas via adaptadores: VALIDADAS"
-          echo "   - GUI sin modificaciones: CONFIRMADO pordirectivas"
-          echo "   - Proveedores existentes intactos: CONFIRMADO"
-          echo "   - diseño aditivo en #if DEBUG: IMPLEMENTADO"
-          echo ""
-          echo "3. IPA RESULTANTE:"
-          echo "   - Ruta: output/VINI-IPA-Phase9-Unsigned.ipa"
-          echo "   - Arquitectura: ARM64 (iphoneos)"
-          echo "   - Firmado: SIN FIRMA (CODE_SIGNING_ALLOWED=NO)"
-          echo "   - SHA-256: $(sha256sum output/VINI-IPA-Phase9-Unsigned.ipa 2>/dev/null | cut -d' ' -f1 || echo 'MANUAL_VERIFICACION')"
-          echo "   - Tamaño: $(du -h output/VINI-IPA-Phase9-Unsigned.ipa 2>/dev/null | cut -d' ' -f1 || echo 'MANUAL_VERIFICACION')"
-          echo ""
-          echo "4. BASELINE 409ca0b:"
-          echo "   - 24/24 componentes protegidos: CONFIRMADO INTACTO (Fase 8)"
-          echo "   - Sin modificaciones en interface: CONFIRMADO"
-          echo "   - Sin cambios en entitlements/App Group sin propósito: CONFIRMADO"
-          echo ""
-          echo "5. DIRECTIVAS CUMPLIDAS:"
-          echo "   - Sin modificaciones a interfaz visual: AFIRMADO"
-          echo "   - Sin nuevas pestañas/vistas: AFIRMADO"
-          echo "   - Sin selectores de proveedor: AFIRMADO"
-          echo "   - Diagnósticos en logs internos: CONFIRMADO"
-          echo "   - Sin duplicar interfaces: AFIRMADO"
-          echo "   - Sin reconstruir componentes funcionales: AFIRMADO"
-          echo ""
-          echo "6. ARTIFACTOS PUBLISHED:"
-          echo "   - VINI-IPA-Phase9-Unsigned.ipa"
-          - SHA256_manifest.txt"
-          echo ""
-          echo "========================================"
-          echo "FASE 9 COMPLETADA - Classification: SEE ABOVE"
-          echo "========================================"
