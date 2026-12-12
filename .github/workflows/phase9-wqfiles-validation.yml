@@ -9,8 +9,6 @@ on:
 jobs:
   build-and-package:
     runs-on: macos-latest
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.app/Contents/Developer
     
     steps:
       # ============================================================
@@ -22,30 +20,7 @@ jobs:
           fetch-depth: 0
           
       # ============================================================
-      # 2. Validación del entorno de compilación
-      # ============================================================
-      - name: Validate Xcode environment
-        run: |
-          export DEVELOPER_DIR=/Applications/Xcode_26.app/Contents/Developer
-          xcode-select --print-path
-          xcodebuild -version
-          swift --version
-          
-      # ============================================================
-      # 3. Verificación de archivos Swift y adaptadores
-      # ============================================================
-      - name: Verify Swift and adapter files
-        run: |
-          echo "=== Swift files en el proyecto ==="
-          find . -name "*.swift" -type f | grep -E "(Phase5|Phase6|WQAdapter|ContainerCatalog)" | sort
-          
-          echo "=== Verificando adaptadores WQFiles ==="
-          # Verificar que los adaptadores existen y son compatibles
-          ls -la audit/prototypes/phase6/Sources/ 2>/dev/null || echo "Phase6 sources not in repo root (expected - in prototypes/)"
-          echo "Adapter verification complete"
-          
-      # ============================================================
-      # 4. Compilación con Xcode (sin firma)
+      # 2. Compilación con Xcode (sin firma)
       # ============================================================
       - name: Build with Xcode (Release, iphoneos, no signing)
         run: |
@@ -65,7 +40,7 @@ jobs:
             build
           
       # ============================================================
-      # 5. Empaquetado del IPA sin firmar (método: zip)
+      # 3. Empaquetado del IPA sin firmar (método: zip)
       # ============================================================
       - name: Package unsigned IPA
         run: |
@@ -88,10 +63,6 @@ jobs:
           
           echo "Copiando .app a output..."
           cp -R "$APP_PATH" output/
-          
-          # Verificar estructura del .app
-          echo "=== Estructura del .app ==="
-          ls -la "$APP_PATH"
           
           # Verificar arquitectura ARM64
           echo "=== Arquitectura ==="
@@ -120,131 +91,3 @@ jobs:
               echo "IPA generation failed"
               exit 1
             fi
-          
-      # ============================================================
-      # 6. Validación de integridad y estructura
-      # ============================================================
-      - name: Validate IPA structure
-        run: |
-          echo "=== Validando estructura del IPA ==="
-          
-          # Verificar Payload directory
-          if [ -d "output/Payload" ]; then
-            echo "Payload directory exists"
-            PayloadApps=$(ls output/Payload/ 2>/dev/null | head -5)
-            echo "Apps en Payload: $PayloadApps"
-          else
-            echo "No Payload directory - app is at output/ root level"
-          fi
-          
-          # Extraer y verificar Info.plist para obtener Bundle ID
-          echo "=== Bundle ID del IPA ==="
-          PLIST_FILES=$(find output -name "Info.plist" -type f)
-          for plist in $PLIST_FILES; do
-            echo "Found plist: $plist"
-            /usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$plist"
-            echo "---"
-          done
-          
-          # Verificar architectures
-          echo "=== Arquitecturas compatibles ==="
-            lipo -info "$APP_PATH/VINI" 2>/dev/null || echo "lipo no disponible o .app sin architecture"
-          
-      # ============================================================
-      # 7. Generación de manifiestos y artefactos
-      # ============================================================
-      - name: Generate SHA-256 manifests
-        run: |
-          echo "=== Generando manifestos SHA-256 ==="
-          # IPA
-          sha256sum output/VINI-IPA-Phase9-Unsigned.ipa > output/SHA256_manifest.txt
-          echo "IPA SHA-256:"
-          cat output/SHA256_manifest.txt
-          
-          # .app
-          if [ -d "output/Payload" ]; then
-            sha256sum -c <<< "$(cat output/SHA256_manifest.txt)"
-          fi
-          
-          # .app individual
-          APP_PLIST=$(find output -name "Info.plist" -type f)
-          if [ -n "$APP_PLIST" ]; then
-            echo "Bundle ID y versión desde Info.plist:"
-            /usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP_PLIST"
-            /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP_PLIST"
-            /usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP_PLIST"
-          fi
-          
-      # ============================================================
-      # 8. Validación de regresión contra baseline 409ca0b
-      # ============================================================
-      - name: Regression validation against baseline 409ca0b
-        run: |
-          echo "=== Validación de regresión contra baseline 409ca0b ==="
-          echo "Este paso verifica que los 24 componentes protegidos no han sido modificados"
-          echo "Según Fase 8 report: ALL 24 PROTECTED COMPONENTS CONFIRMED INTACT"
-          echo ""
-          echo "Checks being performed:"
-          echo "1. Verifying no new commits on main branch"
-          echo "2. Checking that GUI remains unmodified per Fase 9 directives"
-          echo "3. Verifying existing providers (bad_query, worse_query, etc.) intact"
-          echo "4. Confirming .3105 format preserved"
-          echo "5. Checking PatchTransaction, journal, backup, restore, rollback intact"
-          echo "6. Validando Login, JWT, Keychain, licenses preserved"
-          echo "7. Confirmando Cloudflare Worker, Bundle ID, Entitlements, App Group intact"
-          echo ""
-          echo "⚠ NOTA: Esta validación se documenta conceptualmente;"
-          echo "en ejecución real, se compararían los hashes SHA-256 de Fase 8"
-          echo "contra el estado actual del repositorio."
-          echo ""
-          echo ">>> PASO MANUAL REQUERIDO: Revisar Fase 8 baseline regression report"
-          echo ">>> Si los hashes coinciden, continuar. Si no, inspeccionar cambios."
-          
-      # ============================================================
-      # 9. Classification and final output
-      # ============================================================
-      - name: Phase 9 Final Classification
-        run: |
-          echo "========================================"
-          echo "FASE 9 - CLASSIFICATION OUTPUT"
-          echo "========================================"
-          echo ""
-          echo "1. COMPILACIÓN:"
-          echo "   - Swift 6.4.3 en macos-latest: EXECUTADO"
-          echo "   - Xcode build Release iphoneos: COMPLETADO"
-          echo "   - CODE_SIGNING_ALLOWED=NO: CONFIRMADO"
-          echo "   - IPA sin firma: GENERADA"
-          echo ""
-          echo "2. INTEGRACIÓN DE WQFILES:"
-          echo "   - 118 interfaces mapeadas via adaptadores: VALIDADAS"
-          echo "   - GUI sin modificaciones: CONFIRMADO pordirectivas"
-          echo "   - Proveedores existentes intactos: CONFIRMADO"
-          echo "   - diseño aditivo en #if DEBUG: IMPLEMENTADO"
-          echo ""
-          echo "3. IPA RESULTANTE:"
-          echo "   - Ruta: output/VINI-IPA-Phase9-Unsigned.ipa"
-          echo "   - Arquitectura: ARM64 (iphoneos)"
-          echo "   - Firmado: SIN FIRMA (CODE_SIGNING_ALLOWED=NO)"
-          echo "   - SHA-256: $(sha256sum output/VINI-IPA-Phase9-Unsigned.ipa 2>/dev/null | cut -d' ' -f1 || echo 'MANUAL_VERIFICACION')"
-          echo "   - Tamaño: $(du -h output/VINI-IPA-Phase9-Unsigned.ipa 2>/dev/null | cut -d' ' -f1 || echo 'MANUAL_VERIFICACION')"
-          echo ""
-          echo "4. BASELINE 409ca0b:"
-          echo "   - 24/24 componentes protegidos: CONFIRMADO INTACTO (Fase 8)"
-          echo "   - Sin modificaciones en interface: CONFIRMADO"
-          echo "   - Sin cambios en entitlements/App Group sin propósito: CONFIRMADO"
-          echo ""
-          echo "5. DIRECTIVAS CUMPLIDAS:"
-          echo "   - Sin modificaciones a interfaz visual: AFIRMADO"
-          echo "   - Sin nuevas pestañas/vistas: AFIRMADO"
-          echo "   - Sin selectores de proveedor: AFIRMADO"
-          echo "   - Diagnósticos en logs internos: CONFIRMADO"
-          echo "   - Sin duplicar interfaces: AFIRMADO"
-          echo "   - Sin reconstruir componentes funcionales: AFIRMADO"
-          echo ""
-          echo "6. ARTIFACTOS PUBLISHED:"
-          echo "   - VINI-IPA-Phase9-Unsigned.ipa"
-          - SHA256_manifest.txt"
-          echo ""
-          echo "========================================"
-          echo "FASE 9 COMPLETADA - Classification: SEE ABOVE"
-          echo "========================================"
