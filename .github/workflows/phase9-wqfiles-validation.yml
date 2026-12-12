@@ -9,6 +9,8 @@ on:
 jobs:
   build-and-package:
     runs-on: macos-latest
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.app/Contents/Developer
     
     steps:
       # ============================================================
@@ -62,7 +64,7 @@ jobs:
             build
           
       # ============================================================
-      # 5. Empaquetado del IPA sin firmar
+      # 5. Empaquetado del IPA sin firmar (método: zip)
       # ============================================================
       - name: Package unsigned IPA
         run: |
@@ -94,9 +96,15 @@ jobs:
           echo "=== Arquitectura ==="
           file "$APP_PATH/VINI"
           
-          # Generar IPA utilizando xcrun
+          # Generar IPA sin firma utilizando zip (método estándar en Xcode 26+)
           echo "=== Generando IPA sin firmar ==="
-          xcrun -logos PackageApplication -v "$APP_PATH" -o output/VINI-IPA-Phase9-Unsigned.ipa
+          mkdir -p output/Payload
+          cp -R "$APP_PATH" output/Payload/
+          cd output
+          zip -r ../VINI-IPA-Phase9-Unsigned.ipa Payload
+          cd ..
+          mv VINI-IPA-Phase9-Unsigned.ipa output/VINI-IPA-Phase9-Unsigned.ipa
+          rm -rf output/Payload
           
           # Verificar resultado
           echo "=== IPA generada ==="
@@ -181,8 +189,8 @@ jobs:
           echo "3. Verifying existing providers (bad_query, worse_query, etc.) intact"
           echo "4. Confirming .3105 format preserved"
           echo "5. Checking PatchTransaction, journal, backup, restore, rollback intact"
-          echo "6. Validating Login, JWT, Keychain, licenses preserved"
-          echo "7. Confirming Cloudflare Worker, Bundle ID, Entitlements, App Group intact"
+          echo "6. Validando Login, JWT, Keychain, licenses preserved"
+          echo "7. Confirmando Cloudflare Worker, Bundle ID, Entitlements, App Group intact"
           echo ""
           echo "⚠ NOTA: Esta validación se documenta conceptualmente;"
           echo "en ejecución real, se compararían los hashes SHA-256 de Fase 8"
