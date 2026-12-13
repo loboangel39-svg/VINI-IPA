@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-ui-validation:
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -70,4 +70,5 @@ jobs:
           name: VINI-UI-Validation-simulator
           path: output/
           retention-days: 7
+
 
