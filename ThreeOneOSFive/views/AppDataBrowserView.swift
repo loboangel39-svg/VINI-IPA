@@ -6,15 +6,19 @@ struct AppDataBrowserView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var apps: [InstalledApp] = []
-    @State private var isLoading = false
-    @State private var isResolving = false
+    @StateObject private var catalog = AuthorizedCatalogService.shared
     @State private var searchText = ""
-    @State private var errorMessage: String?
-    @State private var hasLoaded = false
     @State private var workspaceURL: URL?
-    @State private var reloadToken = UUID()
     @Environment(\.scenePhase) private var scenePhase
+
+    private var apps: [InstalledApp] { catalog.apps }
+    private var isLoading: Bool { catalog.isLoading }
+    private var isResolving: Bool { catalog.isResolving }
+    private var errorMessage: String? {
+        if let e = catalog.lastError { return e }
+        if catalog.hasLoadedOnce && apps.isEmpty && !isLoading && !isResolving { return language.text("browser.empty") }
+        return nil
+    }
     @Binding private var tabSession: FilesTabSession
 
     init(tabSession: Binding<FilesTabSession>) {
@@ -62,9 +66,9 @@ struct AppDataBrowserView: View {
                 }
             }
             .onChange(of: scenePhase) { newPhase in
-                if newPhase == .active, hasLoaded, !isResolving {
+                if newPhase == .active, catalog.hasLoadedOnce, !catalog.isResolving {
                     log("wqfiles: auto-refresh on scenePhase=active")
-                    reload()
+                    catalog.refresh(reason: "foreground")
                 }
             }
             .onAppear {
@@ -72,10 +76,7 @@ struct AppDataBrowserView: View {
                     workspaceURL = try? PatchWorkspaceService.documentsRootURL()
                     _ = try? PatchWorkspaceService.patchesRootURL()
                 }
-                if !hasLoaded {
-                    hasLoaded = true
-                    reload()
-                }
+                catalog.ensureLoaded()
             }
             .navigationDestination(for: FileBrowserDestination.self) { destination in
                 if destination.startPath == destination.containerPath {
@@ -271,187 +272,7 @@ struct AppDataBrowserView: View {
         .padding()
     }
 
-    private func reload() {
-        let requestToken = UUID()
-        reloadToken = requestToken
-        if #available(iOS 26.0, *) {
-            wq_enumerate_invalidate()
-            wq_display_names_reset_miss()
-        }
-        WQFilesIdentityResolver.logExperimentalAppGroupStatus()
-        log("wqfiles: reload scheduled token=\(requestToken.uuidString) enabled=\(WQFilesIdentityResolver.isEnabled) os=\(AppInfo.osVersion) build=\(AppInfo.osBuild) invalidateCaches=true")
-        isLoading = true
-        isResolving = true
-        errorMessage = nil
-        let emptyMessage = language.text("browser.empty")
-        DispatchQueue.global(qos: .userInitiated).async {
-            let bundleMetadata = ContainerStore.applicationBundleMetadataCatalog()
-            let apiApps = ContainerStore.applyingBundleMetadata(
-                to: ContainerStore.installedAppsFromAPI(),
-                catalog: bundleMetadata
-            )
-            if apiApps.isEmpty {
-                log("browser: installed-app API unavailable; trying MCM class-2 enumeration...")
-            }
-            let dynamicIdentifiers = ContainerStore.dynamicAppIdentifiers()
-            let mcmApps = ContainerStore.installedAppsFromMCM(
-                identifiers: dynamicIdentifiers,
-                bundleMetadata: bundleMetadata
-            )
-            let filesystemApps = ContainerStore.containersFromFilesystem()
-            let baseIdentifiedApps = mcmApps + apiApps
-            var result = ContainerDiscoveryMerger.merge(
-                enumerated: filesystemApps,
-                identified: baseIdentifiedApps,
-                path: { $0.containerPath }
-            )
-            log("browser: merged api=\(apiApps.count), MCM=\(mcmApps.count), filesystem=\(filesystemApps.count) -> \(result.count)")
-            result.sort { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
-
-            let preliminary = result.filter {
-                ContainerPresentationPolicy.shouldShow(bundleID: $0.bundleID)
-            }
-            DispatchQueue.main.async {
-                guard reloadToken == requestToken else {
-                    log("wqfiles: async result discarded phase=preliminary token=\(requestToken.uuidString)")
-                    return
-                }
-                apps = preliminary
-                isLoading = false
-            }
-
-            log("wqfiles: provider about_to_run token=\(requestToken.uuidString) filesystem=\(filesystemApps.count)")
-            let identities = WQFilesIdentityResolver.resolve(
-                containerPaths: filesystemApps.map(\.containerPath)
-            )
-            log("wqfiles: provider returned token=\(requestToken.uuidString) identities=\(identities.count)")
-            var verifiedApps = WQFilesIdentityMerge.verifiedApps(
-                identities: identities,
-                originalApps: baseIdentifiedApps + filesystemApps
-            )
-            let originalPathSet = Set(baseIdentifiedApps.map {
-                ContainerDiscoveryMerger.canonicalPath($0.containerPath)
-            })
-            let newPathCount = verifiedApps.filter {
-                !originalPathSet.contains(ContainerDiscoveryMerger.canonicalPath($0.containerPath))
-            }.count
-            log("wqfiles: comparison original=\(baseIdentifiedApps.count), filesystem=\(filesystemApps.count), verified=\(verifiedApps.count), additional=\(newPathCount), unresolved=\(max(0, filesystemApps.count - verifiedApps.count))")
-
-            let identityComparison = WQBundleIdentityCoordinator.evaluate(
-                containerPaths: filesystemApps.map(\.containerPath),
-                original: identities
-            )
-            WQBundleIdentityCoordinator.emitDiagnostics(
-                identityComparison,
-                containerCount: filesystemApps.count
-            )
-            if !identityComparison.additionalApps.isEmpty {
-                verifiedApps = ContainerDiscoveryMerger.merge(
-                    enumerated: verifiedApps,
-                    identified: identityComparison.additionalApps,
-                    path: { $0.containerPath }
-                )
-            }
-
-            result = ContainerDiscoveryMerger.merge(
-                enumerated: result,
-                identified: verifiedApps,
-                path: { $0.containerPath }
-            )
-            result.sort {
-                $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
-            }
-            DispatchQueue.main.async {
-                guard reloadToken == requestToken else {
-                    log("wqfiles: async result discarded phase=provider token=\(requestToken.uuidString)")
-                    return
-                }
-                apps = result.filter { ContainerPresentationPolicy.shouldShow(bundleID: $0.bundleID) }
-                isLoading = false
-            }
-
-            let launchServicesIdentifiers = ContainerStore.launchServicesStoreIdentifiers()
-            let mhaIdentifiers = MHAIdentifierCatalog.identifiers(
-                dynamic: dynamicIdentifiers,
-                installed: apiApps.map(\.bundleID),
-                research: ContainerStore.researchAppIdentifiers,
-                custom: bundleMetadata.keys.sorted(),
-                launchServices: launchServicesIdentifiers
-            )
-            log(
-                "browser: MHA catalog dynamic=\(dynamicIdentifiers.count), " +
-                "installed=\(apiApps.count), research=\(ContainerStore.researchAppIdentifiers.count), " +
-                "LaunchServices=\(launchServicesIdentifiers.count) -> \(mhaIdentifiers.count) candidates"
-            )
-            let mhaApps = ContainerStore.installedAppsFromMHACandidates(
-                identifiers: mhaIdentifiers,
-                bundleMetadata: bundleMetadata
-            ) { discoveredApps in
-                var progressiveResult = AppDataCatalogMerger.merge(
-                    identified: discoveredApps + baseIdentifiedApps,
-                    fallback: [],
-                    identifier: { $0.bundleID },
-                    path: { $0.containerPath }
-                )
-                progressiveResult = progressiveResult.filter {
-                    ContainerPresentationPolicy.shouldShow(bundleID: $0.bundleID)
-                }
-                progressiveResult.sort {
-                    $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
-                }
-                DispatchQueue.main.async {
-                    guard reloadToken == requestToken else {
-                        log("wqfiles: async result discarded phase=progressive token=\(requestToken.uuidString)")
-                        return
-                    }
-                    apps = progressiveResult
-                }
-            }
-
-            let allKnownApps = mhaApps + baseIdentifiedApps + verifiedApps
-            let identifiedPaths = Set(allKnownApps.map {
-                ContainerDiscoveryMerger.canonicalPath($0.containerPath)
-            })
-            let unmatchedFilesystemApps = filesystemApps.filter {
-                !identifiedPaths.contains(
-                    ContainerDiscoveryMerger.canonicalPath($0.containerPath)
-                )
-            }
-            let inferredFilesystemApps = ContainerStore.inferUnidentifiedApps(
-                in: unmatchedFilesystemApps,
-                knownApps: allKnownApps,
-                launchServicesIdentifiers: Set(launchServicesIdentifiers)
-            ).filter {
-                ContainerPresentationPolicy.shouldShow(bundleID: $0.bundleID)
-            }
-            result = AppDataCatalogMerger.merge(
-                identified: allKnownApps,
-                fallback: inferredFilesystemApps,
-                identifier: { $0.bundleID },
-                path: { $0.containerPath }
-            )
-            result = result.filter {
-                ContainerPresentationPolicy.shouldShow(bundleID: $0.bundleID)
-            }
-            result.sort {
-                $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
-            }
-
-            DispatchQueue.main.async {
-                guard reloadToken == requestToken else {
-                    log("wqfiles: async result discarded phase=final token=\(requestToken.uuidString)")
-                    return
-                }
-                apps = result
-                isLoading = false
-                isResolving = false
-                log("wqfiles: files displayed=\(result.count)")
-                if result.isEmpty {
-                    errorMessage = emptyMessage
-                }
-            }
-        }
-    }
+    private func reload() { catalog.refresh(reason: "manual") }
 }
 
 private enum AppBrowserOverlayState: Equatable {
