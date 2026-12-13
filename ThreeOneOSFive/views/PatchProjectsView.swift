@@ -84,7 +84,7 @@ struct PatchProjectsView: View {
                         .contentShape(Rectangle())
                         .onTapGesture {
                             if item.project == nil {
-                                presentPasswordPrompt(for: item.packageURL)
+                                store.requestUnlock(for: item)
                             } else {
                                 toggleSelection(for: item)
                             }
@@ -158,9 +158,18 @@ struct PatchProjectsView: View {
             allowedContentTypes: PatchPackagePickerPolicy.allowedContentTypes,
             allowsMultipleSelection: false,
             onCompletion: { result in
-                handleImportedPackage(result)
+                if case .success(let urls) = result, let url = urls.first {
+                    let didStartAccessing = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if didStartAccessing { url.stopAccessingSecurityScopedResource() }
+                    }
+                    store.importPackage(at: url)
+                }
             }
         )
+        .sheet(item: $store.passwordRequest, onDismiss: store.cancelUnlock) { _ in
+            PatchUnlockView(store: store)
+        }
         .alert(item: $store.alert) { alert in
             Alert(
                 title: Text(language.text(alert.titleKey)),
@@ -432,83 +441,6 @@ struct PatchProjectsView: View {
         }
     }
 
-    private func handleImportedPackage(_ result: Result<[URL], Error>) {
-        switch result {
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            let didStartAccessing = url.startAccessingSecurityScopedResource()
-            defer {
-                if didStartAccessing {
-                    url.stopAccessingSecurityScopedResource()
-                }
-            }
-
-            do {
-                let localURL = try importPackageFile(from: url)
-                do {
-                    let preview = try PatchProjectLibrary.inspectPackage(at: localURL)
-                    if preview.isPasswordProtected {
-                        presentPasswordPrompt(for: localURL)
-                    } else {
-                        try store.importPackage(from: localURL, password: nil)
-                    }
-                } catch let error as PatchPackageError where error == .passwordRequired {
-                    presentPasswordPrompt(for: localURL)
-                }
-            } catch let error as PatchPackageError {
-                store.present(error)
-            } catch {
-                store.alert = PatchStoreAlert(titleKey: "common.failed", messageKey: "patch.error.import")
-            }
-        case .failure:
-            store.alert = PatchStoreAlert(titleKey: "common.failed", messageKey: "patch.error.import")
-        }
-    }
-
-    private func importPackageFile(from sourceURL: URL) throws -> URL {
-        let fileManager = FileManager.default
-        let inboxRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("PatchImports", isDirectory: true)
-        try fileManager.createDirectory(at: inboxRoot, withIntermediateDirectories: true)
-
-        let destinationURL = inboxRoot
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-            .appendingPathComponent(sourceURL.lastPathComponent, isDirectory: false)
-        try fileManager.createDirectory(
-            at: destinationURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-
-        if fileManager.fileExists(atPath: destinationURL.path) {
-            try fileManager.removeItem(at: destinationURL)
-        }
-        try fileManager.copyItem(at: sourceURL, to: destinationURL)
-        return destinationURL
-    }
-
-    private func presentPasswordPrompt(for url: URL) {
-        let alert = UIAlertController(
-            title: language.text("patch.password_prompt_title"),
-            message: language.text("patch.password_prompt_message"),
-            preferredStyle: .alert
-        )
-        alert.addTextField { field in
-            field.isSecureTextEntry = true
-            field.placeholder = language.text("patch.password_placeholder")
-        }
-        alert.addAction(UIAlertAction(title: language.text("common.cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: language.text("patch.unlock"), style: .default) { _ in
-            let password = alert.textFields?.first?.text
-            do {
-                try store.importPackage(from: url, password: password)
-            } catch let error as PatchPackageError {
-                store.present(error)
-            } catch {
-                store.alert = PatchStoreAlert(titleKey: "common.failed", messageKey: "patch.error.import")
-            }
-        })
-        UIApplication.shared.topMostViewController()?.present(alert, animated: true)
-    }
 }
 
 private struct PatchProjectSelectableRow: View {
