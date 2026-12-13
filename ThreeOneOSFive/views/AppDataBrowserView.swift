@@ -14,6 +14,7 @@ struct AppDataBrowserView: View {
     @State private var hasLoaded = false
     @State private var workspaceURL: URL?
     @State private var reloadToken = UUID()
+    @Environment(\.scenePhase) private var scenePhase
     @Binding private var tabSession: FilesTabSession
 
     init(tabSession: Binding<FilesTabSession>) {
@@ -58,6 +59,12 @@ struct AppDataBrowserView: View {
                     }
                     .disabled(isResolving)
                     .accessibilityLabel(language.text("browser.retry"))
+                }
+            }
+            .onChange(of: scenePhase) { newPhase in
+                if newPhase == .active, hasLoaded, !isResolving {
+                    log("wqfiles: auto-refresh on scenePhase=active")
+                    reload()
                 }
             }
             .onAppear {
@@ -267,8 +274,12 @@ struct AppDataBrowserView: View {
     private func reload() {
         let requestToken = UUID()
         reloadToken = requestToken
+        if #available(iOS 26.0, *) {
+            wq_enumerate_invalidate()
+            wq_display_names_reset_miss()
+        }
         WQFilesIdentityResolver.logExperimentalAppGroupStatus()
-        log("wqfiles: reload scheduled token=\(requestToken.uuidString) enabled=\(WQFilesIdentityResolver.isEnabled) os=\(AppInfo.osVersion) build=\(AppInfo.osBuild)")
+        log("wqfiles: reload scheduled token=\(requestToken.uuidString) enabled=\(WQFilesIdentityResolver.isEnabled) os=\(AppInfo.osVersion) build=\(AppInfo.osBuild) invalidateCaches=true")
         isLoading = true
         isResolving = true
         errorMessage = nil

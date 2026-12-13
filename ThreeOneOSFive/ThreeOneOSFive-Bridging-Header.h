@@ -10,3 +10,4 @@
 
 #import "../Vendor/WQFiles/WQEmbedded.h"
 #import "../Vendor/WQFiles/WQAccess.h"
+#import "../Vendor/WQFiles/WQLaunchServices.h"
