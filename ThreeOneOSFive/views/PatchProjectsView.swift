@@ -1,4 +1,4 @@
-import SwiftUI
+﻿import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
@@ -16,8 +16,10 @@ struct PatchProjectsView: View {
     @State private var showImporter = false
     @State private var searchText = ""
     @State private var selectedIDs: Set<UUID> = []
-    @State private var isApplyingSelection = false
+    @State private var isWorkingSelection = false
     @State private var actionAlert: PatchStoreAlert?
+    @State private var pendingRestoreItems: [PatchLibraryItem] = []
+    @State private var showRestoreOverwriteConfirmation = false
 
     private var filteredItems: [PatchLibraryItem] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -39,6 +41,18 @@ struct PatchProjectsView: View {
     }
 
     private var selectedCount: Int { selectedItems.count }
+
+    private func latestReceipt(for item: PatchLibraryItem) -> PatchTransactionReceipt? {
+        DevicePatchService.latestReceipt(projectID: item.id)
+    }
+
+    private var selectedAllApplied: Bool {
+        let items = selectedItems
+        guard !items.isEmpty else { return false }
+        return items.allSatisfy { latestReceipt(for: $0) != nil }
+    }
+
+    private var primaryActionIsRestore: Bool { selectedAllApplied }
 
     var body: some View {
         List {
@@ -161,6 +175,20 @@ struct PatchProjectsView: View {
                 dismissButton: .default(Text(language.text("common.ok")))
             )
         }
+        .confirmationDialog(
+            "Restaurar cambios",
+            isPresented: $showRestoreOverwriteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Restaurar y sobrescribir cambios", role: .destructive) {
+                restoreSelected(items: pendingRestoreItems, allowChangedTargets: true)
+            }
+            Button(language.text("common.cancel"), role: .cancel) {
+                pendingRestoreItems = []
+            }
+        } message: {
+            Text("Se detectaron cambios posteriores en los archivos de destino. La restauraciÃ³n recuperarÃ¡ el backup original y sobrescribirÃ¡ esos cambios.")
+        }
     }
 
     private var resourceStatusCard: some View {
@@ -203,30 +231,32 @@ struct PatchProjectsView: View {
                     Text(selectedCount == 1 ? "1 seleccionado" : "\(selectedCount) seleccionados")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(selectedCount > 0 ? .primary : .secondary)
-                    Text("Selecciona uno o varios parches para aplicar.")
+                    Text(primaryActionIsRestore
+                         ? "Los parches seleccionados estÃ¡n aplicados. Puedes restaurar el estado original."
+                         : "Selecciona uno o varios parches para aplicar.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
                 Spacer(minLength: 8)
                 Button {
-                    applySelected()
+                    performPrimaryAction()
                 } label: {
                     HStack(spacing: 8) {
-                        if isApplyingSelection {
+                        if isWorkingSelection {
                             ProgressView()
                                 .tint(.white)
                                 .controlSize(.small)
                         }
-                        Text(applyButtonTitle)
+                        Text(primaryActionTitle)
                             .font(.headline)
                     }
                     .frame(minWidth: 140)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(AppTheme.accent)
-                .disabled(selectedCount == 0 || isApplyingSelection)
-                .accessibilityLabel(applyButtonTitle)
+                .tint(primaryActionIsRestore ? .red : .green)
+                .disabled(selectedCount == 0 || isWorkingSelection)
+                .accessibilityLabel(primaryActionTitle)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
@@ -235,11 +265,12 @@ struct PatchProjectsView: View {
         }
     }
 
-    private var applyButtonTitle: String {
+    private var primaryActionTitle: String {
+        let base = primaryActionIsRestore ? "Restaurar" : "Aplicar"
         if selectedCount > 0 {
-            return "Aplicar (\(selectedCount))"
+            return "\(base) (\(selectedCount))"
         }
-        return "Aplicar"
+        return base
     }
 
     private var emptyState: some View {
@@ -293,14 +324,26 @@ struct PatchProjectsView: View {
 
 
 
-    private func applySelected() {
+    private func performPrimaryAction() {
         let items = selectedItems
-        guard !items.isEmpty, !isApplyingSelection else { return }
-        isApplyingSelection = true
+        guard !items.isEmpty, !isWorkingSelection else { return }
+        if primaryActionIsRestore {
+            restoreSelected(items: items, allowChangedTargets: false)
+        } else {
+            applySelected(items: items)
+        }
+    }
+
+    private func applySelected(items: [PatchLibraryItem]) {
+        guard !items.isEmpty, !isWorkingSelection else { return }
+        isWorkingSelection = true
         Task.detached(priority: .userInitiated) {
             var appliedCount = 0
             var firstError: PatchStoreAlert?
             for item in items {
+                if DevicePatchService.latestReceipt(projectID: item.id) != nil {
+                    continue
+                }
                 guard let baseProject = item.project else { continue }
                 do {
                     let project = item.summary.schemaVersion >= 2
@@ -326,14 +369,63 @@ struct PatchProjectsView: View {
             }
             await MainActor.run {
                 store.reload()
-                isApplyingSelection = false
+                isWorkingSelection = false
                 if let firstError {
                     actionAlert = firstError
                 } else {
-                    selectedIDs.removeAll()
                     actionAlert = PatchStoreAlert(
                         titleKey: "common.done",
                         messageKey: "patch.applied_message"
+                    )
+                }
+            }
+        }
+    }
+
+    private func restoreSelected(items: [PatchLibraryItem], allowChangedTargets: Bool) {
+        guard !items.isEmpty, !isWorkingSelection else { return }
+        isWorkingSelection = true
+        Task.detached(priority: .userInitiated) {
+            var restoredCount = 0
+            var needsOverwriteConfirmation = false
+            var firstError: PatchStoreAlert?
+            for item in items {
+                guard let receipt = DevicePatchService.latestReceipt(projectID: item.id) else { continue }
+                do {
+                    try DevicePatchService.restore(receipt: receipt, allowChangedTargets: allowChangedTargets)
+                    restoredCount += 1
+                } catch let error as PatchPackageError {
+                    if case .restoreTargetsChanged = error, !allowChangedTargets {
+                        needsOverwriteConfirmation = true
+                        break
+                    }
+                    if firstError == nil {
+                        firstError = PatchStoreAlert(
+                            titleKey: "common.failed",
+                            messageKey: error.localizationKey,
+                            messageArgument: error.localizationArgument
+                        )
+                    }
+                    break
+                } catch {
+                    if firstError == nil {
+                        firstError = PatchStoreAlert(titleKey: "common.failed", messageKey: "patch.error.restore")
+                    }
+                    break
+                }
+            }
+            await MainActor.run {
+                store.reload()
+                isWorkingSelection = false
+                if needsOverwriteConfirmation {
+                    pendingRestoreItems = items
+                    showRestoreOverwriteConfirmation = true
+                } else if let firstError {
+                    actionAlert = firstError
+                } else {
+                    actionAlert = PatchStoreAlert(
+                        titleKey: "common.done",
+                        messageKey: "patch.restored_message"
                     )
                 }
             }
@@ -881,3 +973,4 @@ private struct PatchActivityView: UIViewControllerRepresentable {
         context: Context
     ) {}
 }
+

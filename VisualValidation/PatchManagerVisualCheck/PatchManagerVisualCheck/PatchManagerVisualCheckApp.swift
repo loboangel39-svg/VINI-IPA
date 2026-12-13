@@ -28,9 +28,15 @@ struct PatchManagerVisualView: View {
     ]
 
     @State private var selectedIDs: Set<UUID> = []
-    @State private var appliedMessage: String?
+    @State private var appliedIDs: Set<UUID> = []
+    @State private var message: String?
 
     private var selectedCount: Int { selectedIDs.count }
+    private var selectedAllApplied: Bool {
+        let ids = selectedIDs
+        guard !ids.isEmpty else { return false }
+        return ids.allSatisfy { appliedIDs.contains($0) }
+    }
 
     var body: some View {
         List {
@@ -71,13 +77,13 @@ struct PatchManagerVisualView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             applyBar
         }
-        .alert("Aplicado", isPresented: Binding(
-            get: { appliedMessage != nil },
-            set: { if !$0 { appliedMessage = nil } }
+        .alert("Estado", isPresented: Binding(
+            get: { message != nil },
+            set: { if !$0 { message = nil } }
         )) {
-            Button("OK", role: .cancel) { appliedMessage = nil }
+            Button("OK", role: .cancel) { message = nil }
         } message: {
-            Text(appliedMessage ?? "")
+            Text(message ?? "")
         }
     }
 
@@ -89,21 +95,29 @@ struct PatchManagerVisualView: View {
                     Text(selectedCount == 1 ? "1 seleccionado" : "\(selectedCount) seleccionados")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(selectedCount > 0 ? .primary : .secondary)
-                    Text("Selecciona uno o varios parches para aplicar.")
+                    Text(selectedAllApplied
+                         ? "Los parches seleccionados están aplicados. Puedes restaurar el estado original."
+                         : "Selecciona uno o varios parches para aplicar.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
                 Spacer(minLength: 8)
                 Button {
-                    appliedMessage = "Selección aplicada (simulada): \(selectedCount) parche(s)."
+                    if selectedAllApplied {
+                        appliedIDs.subtract(selectedIDs)
+                        message = "Restauración simulada (solo UI)."
+                    } else {
+                        appliedIDs.formUnion(selectedIDs)
+                        message = "Aplicación simulada (solo UI)."
+                    }
                 } label: {
-                    Text(selectedCount > 0 ? "Aplicar (\(selectedCount))" : "Aplicar")
+                    Text((selectedAllApplied ? "Restaurar" : "Aplicar") + (selectedCount > 0 ? " (\(selectedCount))" : ""))
                         .font(.headline)
                         .frame(minWidth: 140)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.accentColor)
+                .tint(selectedAllApplied ? .red : .green)
                 .disabled(selectedCount == 0)
             }
             .padding(.horizontal, 16)

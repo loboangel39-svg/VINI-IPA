@@ -225,6 +225,13 @@ enum PatchTransaction {
         do {
             for resolved in resolvedRules {
                 let existed = fileManager.fileExists(atPath: resolved.target.path)
+                let preserved = existed ? preservedOriginalBackup(
+                    projectID: project.id,
+                    bundleID: resolved.rule.bundleID,
+                    relativePath: resolved.rule.relativePath,
+                    backupRoot: backupRoot,
+                    fileManager: fileManager
+                ) : nil
                 let backupFilename = existed ? "\(resolved.rule.id.uuidString).original" : nil
                 let appliedFilename = project.isPrivate
                     ? nil
@@ -232,8 +239,16 @@ enum PatchTransaction {
                 var originalDigest: Data?
                 if let backupFilename {
                     let backupURL = transactionDirectory.appendingPathComponent(backupFilename)
-                    try fileManager.copyItem(at: resolved.target, to: backupURL)
-                    originalDigest = try digestFile(backupURL)
+                    if let preserved {
+                        try fileManager.copyItem(at: preserved.url, to: backupURL)
+                        originalDigest = preserved.digest
+                    } else {
+                        try fileManager.copyItem(at: resolved.target, to: backupURL)
+                        originalDigest = try digestFile(backupURL)
+                    }
+                    guard try digestFile(backupURL) == originalDigest else {
+                        throw PatchPackageError.applyFailed
+                    }
                 }
                 let replacementDigest = digest(resolved.rule.replacementData)
                 if let appliedFilename {
@@ -561,6 +576,40 @@ enum PatchTransaction {
             + (journal.createdDirectories ?? []).map(\.bundleID)).compactMap { bundleID in
                 seen.insert(bundleID).inserted ? bundleID : nil
             }
+    }
+
+    private static func preservedOriginalBackup(
+        projectID: UUID,
+        bundleID: String,
+        relativePath: String,
+        backupRoot: URL,
+        fileManager: FileManager
+    ) -> (url: URL, digest: Data)? {
+        let projectDirectory = backupRoot.appendingPathComponent(projectID.uuidString, isDirectory: true)
+        guard let directories = try? fileManager.contentsOfDirectory(
+            at: projectDirectory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
+
+        let candidates: [(Date, URL, Data)] = directories.compactMap { directory in
+            let url = directory.appendingPathComponent(journalFilename)
+            guard let journal = try? readJournal(url),
+                  (minimumSchemaVersion...schemaVersion).contains(journal.schemaVersion),
+                  journal.projectID == projectID,
+                  journal.status == .restored || journal.status == .applied || journal.status == .prepared,
+                  let record = journal.records.first(where: { $0.bundleID == bundleID && $0.relativePath == relativePath }),
+                  record.originalExisted,
+                  let backupFilename = record.backupFilename,
+                  let expectedDigest = record.originalDigest else { return nil }
+            let backupURL = directory.appendingPathComponent(backupFilename)
+            guard fileManager.fileExists(atPath: backupURL.path),
+                  (try? digestFile(backupURL)) == expectedDigest else { return nil }
+            return (journal.createdAt, backupURL, expectedDigest)
+        }
+        // Prefer the earliest known original backup (first apply) to preserve A.
+        guard let best = candidates.sorted(by: { $0.0 < $1.0 }).first else { return nil }
+        return (best.1, best.2)
     }
 
     private static func activeJournal(for receipt: PatchTransactionReceipt) throws -> Journal {
