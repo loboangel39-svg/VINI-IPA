@@ -1,0 +1,57 @@
+﻿name: Visual Validation (UI)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [experimental/unified-catalog]
+
+jobs:
+  build-ui-validation:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Build (iOS Simulator visual validation)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ThreeOneOSFive.xcodeproj \
+            -scheme 3105 \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            PRODUCT_NAME=VINI-UI-Validation \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package artifact
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          APP_PATH=$(find build/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" -type d | head -n 1)
+          echo "APP_PATH=$APP_PATH"
+          if [ -z "$APP_PATH" ]; then
+            echo "No se encontró el .app"
+            exit 1
+          fi
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" output/VINI-UI-Validation-simulator.app.zip
+          cd output
+          shasum -a 256 VINI-UI-Validation-simulator.app.zip > VINI-UI-Validation-simulator.app.zip.sha256
+          ls -la
+          echo "SHA256:"
+          cat VINI-UI-Validation-simulator.app.zip.sha256
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VINI-UI-Validation-simulator
+          path: output/
+          retention-days: 7
