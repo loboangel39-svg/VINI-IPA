@@ -323,7 +323,8 @@
 				3105A407 /* Authentication */,
 				3105A120 /* Localizable.strings */,
 				3105A031 /* Assets.xcassets */,
-			);
+							AB1050020000000000000001 /* WQFilesResources.bundle */,
+);
 			path = ThreeOneOSFive;
 			sourceTree = "<group>";
 		};
