@@ -38,8 +38,9 @@ jobs:
               -scheme 3105 \
               -configuration Debug \
               -sdk iphonesimulator \
-              -destination 'platform=iOS Simulator,name=iPhone 16' \
+              -destination 'generic/platform=iOS Simulator' \
               -derivedDataPath build \
+              ARCHS=arm64 \
               ONLY_ACTIVE_ARCH=YES \
               PRODUCT_NAME=VINI-UI-Validation \
               CODE_SIGNING_ALLOWED=NO \
@@ -75,7 +76,3 @@ jobs:
           name: VINI-UI-Validation-simulator
           path: output/
           retention-days: 7
-
-
-
-
