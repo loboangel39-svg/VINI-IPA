@@ -51,7 +51,7 @@ final class AuthorizedCatalogService: ObservableObject {
             }
 
             log("wqfiles: provider about_to_run token=\(requestToken.uuidString) filesystem=\(filesystemApps.count)")
-            let identities = WQFilesIdentityResolver.resolve(containerPaths: filesystemApps.map(.containerPath))
+            let identities = WQFilesIdentityResolver.resolve(containerPaths: filesystemApps.map(\.containerPath))
             log("wqfiles: provider returned token=\(requestToken.uuidString) identities=\(identities.count)")
             var verifiedApps = WQFilesIdentityMerge.verifiedApps(identities: identities, originalApps: baseIdentifiedApps + filesystemApps)
             let originalPathSet = Set(baseIdentifiedApps.map { ContainerDiscoveryMerger.canonicalPath($0.containerPath) })
