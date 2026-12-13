@@ -89,9 +89,10 @@ jobs:
       #       -destination 'platform=iOS Simulator,name=iPhone 15' \
       #       test
 
-      - name: Package app
+      - name: Package unsigned IPA
         run: |
-          mkdir -p output
+          set -euo pipefail
+          mkdir -p output Payload
 
           APP_PATH=$(find build/Build/Products/Release-iphoneos \
             -maxdepth 1 \
@@ -101,19 +102,23 @@ jobs:
           echo "APP_PATH=$APP_PATH"
 
           if [ -z "$APP_PATH" ]; then
-            echo "No se encontr�� el .app"
+            echo "No se encontró el .app"
             exit 1
           fi
 
-          cp -R "$APP_PATH" output/
-          
-          # Crear lista de archivos para verificar
-          echo "Contenido del .app:"
-          ls -la "$APP_PATH"
+          cp -R "$APP_PATH" Payload/
+          IPA_NAME="VINI-functional-test-unsigned.ipa"
+          zip -qry "output/$IPA_NAME" Payload
+          cd output
+          shasum -a 256 "$IPA_NAME" > "$IPA_NAME.sha256"
+          ls -la
+          echo "SHA256:"
+          cat "$IPA_NAME.sha256"
+          echo "SIZE_BYTES=$(stat -f%z "$IPA_NAME")"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VINI-iOS
+          name: VINI-functional-test-unsigned-ipa
           path: output/
           retention-days: 7
