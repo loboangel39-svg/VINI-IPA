@@ -17,62 +17,46 @@ jobs:
           set -euo pipefail
           sudo xcode-select -s /Applications/Xcode.app
           xcodebuild -version
-          xcodebuild -showsdks | tail -20
 
-      - name: Xcode sanity check (minimal SwiftUI compile)
-        run: |
-          set -euo pipefail
-          TMPDIR=$(mktemp -d)
-          mkdir -p "$TMPDIR/Minimal/Minimal"
-          cat > "$TMPDIR/Minimal/Minimal/MinimalApp.swift" <<'SWIFT'
-          import SwiftUI
-          @main
-          struct MinimalApp: App { var body: some Scene { WindowGroup { Text("ok") } } }
-          SWIFT
-          # compile as a single-file iOS simulator module to prove toolchain works
-          xcrun swiftc -typecheck -parse-as-library -target arm64-apple-ios16.0-simulator \
-            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
-            "$TMPDIR/Minimal/Minimal/MinimalApp.swift"
-          echo "Xcode/SwiftUI minimal typecheck: OK"
-
-      - name: Build PatchManager visual validation app (simulator)
+      - name: Build PatchManager visual validation app (iphoneos arm64, unsigned)
         run: |
           set -euo pipefail
           xcodebuild \
             -project VisualValidation/PatchManagerVisualCheck/PatchManagerVisualCheck.xcodeproj \
             -scheme PatchManagerVisualCheck \
-            -configuration Debug \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build-ui-check \
-            ARCHS=arm64 \
-            ONLY_ACTIVE_ARCH=YES \
+            PRODUCT_NAME=PatchManagerVisualCheck \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Package artifact
+      - name: Package unsigned IPA
         run: |
           set -euo pipefail
-          mkdir -p output
-          APP_PATH=$(find build-ui-check/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" -type d | head -n 1)
+          mkdir -p output Payload
+          APP_PATH=$(find build-ui-check/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" -type d | head -n 1)
           echo "APP_PATH=$APP_PATH"
           if [ -z "$APP_PATH" ]; then
             echo "No se encontró el .app"
             exit 1
           fi
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" output/PatchManagerVisualCheck-simulator.app.zip
+          cp -R "$APP_PATH" Payload/
+          IPA_NAME="PatchManagerVisualCheck-unsigned.ipa"
+          zip -qry "output/$IPA_NAME" Payload
           cd output
-          shasum -a 256 PatchManagerVisualCheck-simulator.app.zip > PatchManagerVisualCheck-simulator.app.zip.sha256
+          shasum -a 256 "$IPA_NAME" > "$IPA_NAME.sha256"
           ls -la
           echo "SHA256:"
-          cat PatchManagerVisualCheck-simulator.app.zip.sha256
-          echo "SIZE_BYTES=$(stat -f%z PatchManagerVisualCheck-simulator.app.zip)"
+          cat "$IPA_NAME.sha256"
+          echo "SIZE_BYTES=$(stat -f%z "$IPA_NAME")"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PatchManagerVisualCheck-simulator
+          name: PatchManagerVisualCheck-unsigned-ipa
           path: output/
           retention-days: 7
-
