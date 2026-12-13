@@ -19,7 +19,7 @@ SPEC.loader.exec_module(UPDATE_SOURCE)
 BUNDLE_ID = "cz.kolbi.wqfiles"
 
 
-def write_source(path: Path, minimum_os: str = "16.0") -> None:
+def write_source(path: Path, minimum_os: str = "15.0") -> None:
     source = {
         "name": "test source",
         "apps": [
@@ -65,7 +65,7 @@ class UpdateSourceTests(unittest.TestCase):
             root = Path(directory)
             source = root / "source.json"
             ipa = root / "WQFiles.ipa"
-            write_source(source, minimum_os="16.0")
+            write_source(source, minimum_os="15.0")
             write_ipa(ipa)
 
             entry = UPDATE_SOURCE.update_catalog(source, "0.5", "5", ipa, "fixture")
@@ -82,7 +82,7 @@ class UpdateSourceTests(unittest.TestCase):
             ("identity", {"CFBundleIdentifier": "wrong.example"}),
             ("version", {"CFBundleShortVersionString": "9.9"}),
             ("build", {"CFBundleVersion": "99"}),
-            ("minimum OS", {"MinimumOSVersion": "17.0"}),
+            ("minimum OS", {"MinimumOSVersion": "14.0"}),
         )
         for label, change in cases:
             with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
@@ -165,6 +165,22 @@ class UpdateSourceTests(unittest.TestCase):
             with mock.patch.object(UPDATE_SOURCE.os, "replace", side_effect=OSError("injected replace failure")):
                 with self.assertRaises(OSError):
                     UPDATE_SOURCE.update_catalog(source, "0.5", "5", ipa)
+            self.assertEqual(source.read_bytes(), original)
+            self.assertEqual(list(root.glob(".source.json.*.tmp")), [])
+
+    def test_flush_failure_reports_the_real_error_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.json"
+            ipa = root / "WQFiles.ipa"
+            write_source(source)
+            write_ipa(ipa)
+            original = source.read_bytes()
+            full = OSError(28, "No space left on device")
+            with mock.patch.object(UPDATE_SOURCE.os, "fsync", side_effect=full):
+                with self.assertRaises(OSError) as raised:
+                    UPDATE_SOURCE.update_catalog(source, "0.5", "5", ipa)
+            self.assertEqual(raised.exception.errno, 28)   # not EBADF from closing the descriptor twice
             self.assertEqual(source.read_bytes(), original)
             self.assertEqual(list(root.glob(".source.json.*.tmp")), [])
 

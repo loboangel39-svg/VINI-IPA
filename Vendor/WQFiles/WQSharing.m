@@ -44,17 +44,28 @@ void wq_share_sweep_stale_exports(void)
         NSFileManager *fm = NSFileManager.defaultManager;
         NSString *tmp = NSTemporaryDirectory();
         NSDate *cutoff = [NSDate dateWithTimeIntervalSinceNow:-3600];
+        // Handed to other apps (share sheet): another app may still read a
+        // recent one, so these go after an hour.
+        NSArray<NSString *> *shared = @[@"WQShare-", @"WQTheme-", @"wq-sqlite-export"];
+        // Only this process used these, and this runs once at launch: whatever
+        // is left comes from a run that was killed. Some are full copies of
+        // other apps' databases or multi-GB ZIPs, so they go at once.
+        NSArray<NSString *> *own = @[@"wq-sqlite-", @"WQUpload-", @"WQWeb-", @"wq-import-", @"WQAppsRestore-", @"wq-zip-", @"wq-unzip-"];
         NSUInteger removed = 0;
         for (NSString *name in [fm contentsOfDirectoryAtPath:tmp error:nil]) {
-            if (![name hasPrefix:@"WQShare-"]) continue;
-            NSString *dir = [tmp stringByAppendingPathComponent:name];
-            NSDictionary *attrs = [fm attributesOfItemAtPath:dir error:nil];   // lstat: a link is never followed
-            if (![attrs.fileType isEqualToString:NSFileTypeDirectory]) continue;
+            BOOL aged = NO, known = NO;
+            for (NSString *prefix in shared) if ([name hasPrefix:prefix]) aged = known = YES;
+            for (NSString *prefix in own) if (!known && [name hasPrefix:prefix]) known = YES;
+            if (!known) continue;
+            NSString *item = [tmp stringByAppendingPathComponent:name];
+            NSDictionary *attrs = [fm attributesOfItemAtPath:item error:nil];   // lstat: a link is never followed
+            NSString *type = attrs.fileType;
+            if (![type isEqualToString:NSFileTypeDirectory] && ![type isEqualToString:NSFileTypeRegular]) continue;
             NSDate *modified = attrs.fileModificationDate;
-            if (modified && [modified compare:cutoff] == NSOrderedDescending) continue;   // may still be in use
-            if ([fm removeItemAtPath:dir error:nil]) removed++;
+            if (aged && modified && [modified compare:cutoff] == NSOrderedDescending) continue;   // may still be in use
+            if ([fm removeItemAtPath:item error:nil]) removed++;
         }
-        if (removed) wq_log(@"share: removed %lu stale export folder(s)", (unsigned long)removed);
+        if (removed) wq_log(@"temporary files: removed %lu stale item(s) left by earlier runs", (unsigned long)removed);
     });
 }
 
@@ -65,7 +76,10 @@ static BOOL wq_share_host_is_active(UIViewController *host)
     if (scene && scene.activationState != UISceneActivationStateForegroundActive) return NO;
     UINavigationController *nav = host.navigationController;
     if (nav && nav.topViewController != host) return NO;
-    if (host.presentedViewController && !host.presentedViewController.isBeingDismissed) return NO;
+    // An active search is part of the host's screen (Share as ZIP from search
+    // results did nothing before); anything else on top means the user moved on.
+    UIViewController *presenter = wq_presentation_host(host);
+    if (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed) return NO;
     return YES;
 }
 
@@ -114,7 +128,7 @@ static BOOL wq_present_share(UIViewController *host, NSString *file, NSString *e
                                          NSArray *__unused returnedItems, NSError *__unused activityError) {
         wq_remove_export(exportDir);
     };
-    [host presentViewController:share animated:YES completion:^{
+    [wq_presentation_host(host) presentViewController:share animated:YES completion:^{
         // A presentation rejected after the visibility check must not strand the export.
         if (!share.presentingViewController) wq_remove_export(exportDir);
     }];
@@ -131,8 +145,9 @@ void wq_share_cancel(UIViewController *host)
     preparation.cancelled = YES;
     if (host) objc_setAssociatedObject(host, &kWQSharePreparationKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIAlertController *hud = preparation.hud;
-    if (hud && host.presentedViewController == hud) {
-        [host dismissViewControllerAnimated:NO completion:nil];
+    UIViewController *presenter = hud.presentingViewController;
+    if (presenter && presenter.presentedViewController == hud) {
+        [presenter dismissViewControllerAnimated:NO completion:nil];
     }
 }
 
@@ -195,12 +210,20 @@ void wq_share_folder(UIViewController *host, NSString *dir, NSString *zipName, U
     [hud addAction:wq_alert_action(@"Cancel", UIAlertActionStyleCancel, ^(UIAlertAction *__unused action) {
         preparation.cancelled = YES;
         objc_setAssociatedObject(host, &kWQSharePreparationKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [host dismissViewControllerAnimated:YES completion:nil];
+        // UIKit closes the alert itself; dismissing from the host here would
+        // also close an active search.
     })];
     preparation.hud = hud;
     objc_setAssociatedObject(host, &kWQSharePreparationKey, preparation, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [host presentViewController:hud animated:YES completion:nil];
-    dispatch_async(wq_io(), ^{
+    [wq_presentation_host(host) presentViewController:hud animated:YES completion:nil];
+    // Its own queue: compressing a large folder on the shared I/O queue made
+    // every listing and the Apps and Cache scans wait until it was done.
+    static dispatch_queue_t zipQueue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        zipQueue = dispatch_queue_create("wq.share-zip", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    });
+    dispatch_async(zipQueue, ^{
         if (preparation.isCancelled) return;
         NSString *resolvedName = zipName ?: wq_zip_name(dir);
         NSString *safe = [[resolvedName componentsSeparatedByCharactersInSet:
@@ -229,7 +252,8 @@ void wq_share_folder(UIViewController *host, NSString *dir, NSString *zipName, U
         NSUInteger unreadable = io.unreadable;
         dispatch_async(dispatch_get_main_queue(), ^{
             UIViewController *strongHost = preparation.host;
-            BOOL hudPresented = strongHost && strongHost.presentedViewController == hud;
+            UIViewController *hudPresenter = hud.presentingViewController;
+            BOOL hudPresented = strongHost && hudPresenter && hudPresenter.presentedViewController == hud;
             void (^finish)(void) = ^{
                 BOOL stale = preparation.isCancelled || !wq_share_host_is_active(strongHost);
                 wq_clear_preparation(strongHost, preparation);
@@ -255,9 +279,9 @@ void wq_share_folder(UIViewController *host, NSString *dir, NSString *zipName, U
                 [ask addAction:wq_alert_action(@"Share", UIAlertActionStyleDefault, ^(UIAlertAction *__unused a) {
                     if (!wq_present_share(strongHost, zip, outDir, source)) wq_remove_export(outDir);
                 })];
-                [strongHost presentViewController:ask animated:YES completion:nil];
+                [wq_presentation_host(strongHost) presentViewController:ask animated:YES completion:nil];
             };
-            if (hudPresented) [strongHost dismissViewControllerAnimated:YES completion:finish];
+            if (hudPresented) [hudPresenter dismissViewControllerAnimated:YES completion:finish];
             else finish();
         });
     });

@@ -151,7 +151,7 @@ static void wqh_alert(UIViewController *host, NSString *title, NSString *message
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.rowHeight = 20;
     __weak typeof(self) weakSelf = self;
-    self.navigationItem.backAction = [UIAction actionWithHandler:^(UIAction *__unused a) { [weakSelf leave]; }];
+    wq_set_back_action(self, ^{ [weakSelf leave]; });
     NSString *path = _path;
     dispatch_async(_queue, ^{
         // Size, identity and save version all come from one stat snapshot,
@@ -380,10 +380,11 @@ static void wqh_alert(UIViewController *host, NSString *title, NSString *message
         f.autocorrectionType = UITextAutocorrectionTypeNo;
     }];
     [a addAction:wq_alert_action(@"Cancel", UIAlertActionStyleCancel, nil)];
+    __weak UIAlertController *weakAlert = a;   // the action belongs to the alert
     [a addAction:wq_alert_action(@"Set", UIAlertActionStyleDefault, ^(UIAlertAction *__unused x) {
         // Bounded: oversized text is refused before it is scanned, and the
         // parse stops at the first byte past `count`.
-        NSData *bytes = WQParseHexExactly(a.textFields.firstObject.text ?: @"", count);
+        NSData *bytes = WQParseHexExactly(weakAlert.textFields.firstObject.text ?: @"", count);
         if (bytes.length != count) {
             wqh_alert(self, @"Not changed", WQVerbatim(WQLocalizedFormat(@"Enter exactly %lu bytes in hex.", (unsigned long)count)));
             return;
@@ -396,7 +397,9 @@ static void wqh_alert(UIViewController *host, NSString *title, NSString *message
         }
         [self->_editState noteChange];
         [self updateBar];
-        [self.tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+        // Not the row's index path: the columns (and so the rows) may have
+        // changed while the alert was open (rotation, Split View).
+        [self.tableView reloadData];
     })];
     [self presentViewController:a animated:YES completion:nil];
 }
@@ -465,6 +468,13 @@ static void wqh_alert(UIViewController *host, NSString *title, NSString *message
                     return;
                 }
                 self->_version = savedVersion;
+                // A search started before the save read the old bytes: it is
+                // dropped (its "Searching" status with it) rather than shown.
+                if (self->_searchCancel) {
+                    [self->_searchCancel cancel];
+                    self->_searchCancel = nil;
+                }
+                self->_searchGeneration++;
                 self->_status = nil;
                 if (self->_editState.revision == savedRevision) [self->_edits removeAllObjects];
                 [self->_pages removeAllObjects];
@@ -611,7 +621,8 @@ static void wqh_alert(UIViewController *host, NSString *title, NSString *message
         if (fd >= 0) close(fd);
         BOOL cancelled = cancel.cancelled;
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (cancelled || generation != self->_searchGeneration || !wqh_is_visible(self)) return;
+            if (cancelled || generation != self->_searchGeneration || !wqh_is_visible(self) ||
+                !(version == self->_version || [version isEqual:self->_version])) return;
             if (self->_searchCancel == cancel) self->_searchCancel = nil;
             self->_status = nil;
             [self updateBar];

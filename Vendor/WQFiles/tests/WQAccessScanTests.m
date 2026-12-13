@@ -155,15 +155,141 @@ static void testLabelCacheIdentity(void)
     [NSFileManager.defaultManager removeItemAtPath:base error:nil];
 }
 
+static void testResumeWhileWorkerStops(void)
+{
+    wq_enumerate_invalidate();
+    __block _Atomic int calls = 0;
+    dispatch_semaphore_t entered = dispatch_semaphore_create(0), release = dispatch_semaphore_create(0);
+    wq_test_shared_scan_runner = ^NSDictionary *(BOOL __unused inodeOnly) {
+        int n = atomic_fetch_add(&calls, 1) + 1;
+        if (n == 1) {
+            dispatch_semaphore_signal(entered);
+            dispatch_semaphore_wait(release, DISPATCH_TIME_FOREVER);
+            return @{kRoot: @[@"stopping"]};
+        }
+        return @{kRoot: @[@"resumed"]};
+    };
+    WQScanCancellation *cancel = [WQScanCancellation new];
+    dispatch_semaphore_t left = dispatch_semaphore_create(0), resumed = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        (void)wq_shared_children(kRoot, kFsid, cancel, nil);
+        dispatch_semaphore_signal(left);
+    });
+    check(waitFor(entered, 5), @"worker started before pause");
+    [cancel cancel];
+    check(waitFor(left, 5), @"paused task releases its shared worker demand");
+    __block NSArray *result = nil;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        result = children(); dispatch_semaphore_signal(resumed);
+    });
+    usleep(300000);
+    check(atomic_load(&calls) == 1, @"replacement waits for old worker to checkpoint and exit");
+    dispatch_semaphore_signal(release);
+    check(waitFor(resumed, 5) && [result isEqual:@[@"resumed"]], @"rapid resume joins the replacement, never the stopping worker");
+    check([children() isEqual:@[@"resumed"]], @"stopping worker cannot republish stale results");
+    wq_test_shared_scan_runner = nil;
+}
+
+// On iOS 18/17 (or patched 27.3+) hotd0g lists the container parents
+// directly. wq_enumerate must use that and never fall through to the inode
+// scan, which would ask the user to scan every file for hours.
+static void testHotdogDirectEnumerationReplacesScan(void)
+{
+    NSString *appRoot = @"/private/var/mobile/Containers/Data/Application";
+    NSArray<NSString *> *wanted = @[[appRoot stringByAppendingPathComponent:@"A"],
+                                    [appRoot stringByAppendingPathComponent:@"B"]];
+    __block NSString *asked = nil;
+    wq_test_set_worse_query_available(NO);
+    wq_test_set_hotdog_enumerator(^NSArray<NSString *> *(NSString *base) {
+        asked = [base copy];
+        return [base isEqualToString:appRoot] ? wanted : nil;
+    });
+    NSArray<NSString *> *got = wq_enumerate(appRoot, 0, nil, nil);
+    check([asked isEqualToString:appRoot], @"hotd0g is asked to list the container parent");
+    check([got isEqualToArray:wanted], @"the direct hotd0g list is returned unchanged");
+    // "worse_query only" cannot be honored below iOS 26: hotd0g is the only
+    // route, so a persisted preference must not leave the app with no access.
+    wq_set_access_route(WQAccessRouteWorseQueryOnly);
+    asked = nil;
+    wq_test_set_hotdog_enumerator(^NSArray<NSString *> *(NSString *base) {
+        asked = [base copy];
+        return [base isEqualToString:appRoot] ? wanted : nil;
+    });
+    got = wq_enumerate(appRoot, 0, nil, nil);
+    check([asked isEqualToString:appRoot] && [got isEqualToArray:wanted],
+          @"worse_query only is ignored where worse_query does not exist");
+    wq_set_access_route(WQAccessRouteAuto);
+    wq_test_set_hotdog_enumerator(^NSArray<NSString *> *(NSString *base) {
+        (void)base;
+        return nil;
+    });
+    check(wq_enumerate(@"/private/var/containers/Data/System", 0, nil, nil) == nil,
+          @"an unlistable base fails instead of starting a full inode scan");
+    wq_test_set_hotdog_enumerator(nil);
+    // The hard guard: on an OS without worse_query (the host is never iOS 26+),
+    // the query must not touch the App Group or its cache swap at all.
+    check(wq_query(@"/private/var/mobile", NO) == -1,
+          @"worse_query is never attempted before iOS 26");
+    wq_test_set_worse_query_available(YES);
+}
+
+// iOS 26/27 with Prefer hotd0g: a working hotd0g lists the parent directly
+// (no app-database list, no full scan); Automatic never asks it to.
+static void testPreferHotdogListsDirectlyWhereWorseQueryWorks(void)
+{
+    NSString *appRoot = @"/private/var/mobile/Containers/Data/Application";
+    NSArray<NSString *> *wanted = @[[appRoot stringByAppendingPathComponent:@"A"],
+                                    [appRoot stringByAppendingPathComponent:@"B"]];
+    __block NSUInteger asked = 0;
+    wq_test_set_worse_query_available(YES);
+    wq_test_set_hotdog_enumerator(^NSArray<NSString *> *(NSString *base) {
+        asked++;
+        return [base isEqualToString:appRoot] ? wanted : nil;
+    });
+    wq_set_access_route(WQAccessRoutePreferHotdog);
+    NSArray<NSString *> *got = wq_enumerate(appRoot, 0, nil, nil);
+    check(asked == 1 && [got isEqualToArray:wanted], @"Prefer hotd0g returns the direct hotd0g list on iOS 26/27");
+    // Automatic keeps worse_query's listing: hotd0g is not asked to enumerate.
+    // A fixed maxInode bypasses the shared full scan, so nothing slow runs.
+    wq_set_access_route(WQAccessRouteAuto);
+    asked = 0;
+    (void)wq_enumerate(@"/private/var/mobile/Containers/Data/Application/none", 1, nil, nil);
+    check(asked == 0, @"Automatic does not list through hotd0g where worse_query works");
+    wq_set_access_route(WQAccessRoutePreferHotdog);
+    asked = 0;
+    (void)wq_enumerate(@"/private/var/mobile/Containers/Data/Application/none", 1, nil, nil);
+    check(asked == 0, @"a bounded scan (maxInode > 0) is never replaced");
+    wq_set_access_route(WQAccessRouteAuto);
+    wq_test_set_hotdog_enumerator(nil);
+}
+
+static void testSharedDemand(void)
+{
+    WQScanDemand *demand = [WQScanDemand new];
+    check([demand join] && [demand join], @"two tasks can share an index worker");
+    [demand leave];
+    check([demand wait:nil], @"pausing one task leaves the other task's worker running");
+    [demand leave];
+    check(![demand wait:nil], @"last waiter leaving stops the worker at its next checkpoint");
+    check(![demand join], @"rapid resume cannot join a worker already stopping");
+    WQScanDemand *abandoned = [WQScanDemand new];
+    [abandoned abandon];
+    check(![abandoned wait:nil], @"invalidated unused worker cannot hold the full-scan gate");
+}
+
 int main(void)
 {
     @autoreleasepool {
+        testHotdogDirectEnumerationReplacesScan();
+        testPreferHotdogListsDirectlyWhereWorseQueryWorks();
+        testSharedDemand();
         kRoot = wq_shared_scan_roots()[0];
         memset(&kFsid, 0, sizeof(kFsid));
         testInvalidationDuringBlockedWorker();
         testStaleWorkerDoesNotRepublish();
         testFullScanCoordinator();
         testLabelCacheIdentity();
+        testResumeWhileWorkerStops();
         printf("All WQAccess scan lifecycle tests passed.\n");
     }
     return 0;

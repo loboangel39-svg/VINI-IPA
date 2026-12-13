@@ -19,7 +19,27 @@ enum {
     WQPMaxDataBytes = 4 * 1024,
     WQPMaxDataInputCharacters = 16 * 1024,
     WQPMaxSerializedBytes = 64 * 1024 * 1024,
+    // How many values the editor holds at most. Every reference to a shared
+    // object counts, because the editable copy gives each reference its own.
+    WQPMaxEditableNodes = 2000000,
 };
+
+// Counts the values in a parsed property list as the editable copy would hold
+// them, taking from *budget. NO as soon as the budget is used up, so a plist
+// built to expand without end stops the count early.
+static inline BOOL WQPCountNodes(id value, NSUInteger *budget)
+{
+    if (*budget == 0) return NO;
+    (*budget)--;
+    if ([value isKindOfClass:NSArray.class]) {
+        for (id item in (NSArray *)value)
+            if (!WQPCountNodes(item, budget)) return NO;
+    } else if ([value isKindOfClass:NSDictionary.class]) {
+        for (id key in (NSDictionary *)value)
+            if (!WQPCountNodes([(NSDictionary *)value objectForKey:key], budget)) return NO;
+    }
+    return YES;
+}
 
 static inline BOOL WQPStringInputWithinLimit(NSString *text)
 {
@@ -143,11 +163,44 @@ static inline NSString *WQPDateText(NSDate *date)
     return [WQPDateFormatter(t != floor(t)) stringFromDate:date];
 }
 
+// Whether a property list holds a date with a fraction of a second. XML
+// property lists store dates to the second, so saving one there would
+// silently round it (review DR-38).
+static inline BOOL WQPHasFractionalDate(id value)
+{
+    if ([value isKindOfClass:NSDate.class]) {
+        NSTimeInterval t = [(NSDate *)value timeIntervalSinceReferenceDate];
+        return t != floor(t);
+    }
+    if ([value isKindOfClass:NSDictionary.class]) {
+        for (id v in [(NSDictionary *)value objectEnumerator]) if (WQPHasFractionalDate(v)) return YES;
+    } else if ([value isKindOfClass:NSArray.class]) {
+        for (id v in (NSArray *)value) if (WQPHasFractionalDate(v)) return YES;
+    }
+    return NO;
+}
+
 static inline NSDate *_Nullable WQPParseDate(NSString *text)
 {
     NSString *trimmed = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!trimmed.length) return nil;
     return [WQPDateFormatter(NO) dateFromString:trimmed] ?: [WQPDateFormatter(YES) dateFromString:trimmed];
+}
+
+// Reals: "." or, as typed in many regions, "," as the decimal separator;
+// sign and exponent allowed. Not finite (1e999) or anything else: nil.
+static inline NSNumber *_Nullable WQPParseReal(NSString *text)
+{
+    NSString *t = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!t.length || t.length > 64) return nil;
+    if (![t containsString:@"."] && [t componentsSeparatedByString:@","].count == 2)
+        t = [t stringByReplacingOccurrencesOfString:@"," withString:@"."];
+    NSScanner *scanner = [NSScanner scannerWithString:t];
+    scanner.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    scanner.charactersToBeSkipped = nil;
+    double d = 0;
+    if (![scanner scanDouble:&d] || !scanner.isAtEnd || !isfinite(d)) return nil;
+    return @(d);
 }
 
 // Whole numbers: optional sign and ASCII digits only. Values from LLONG_MIN

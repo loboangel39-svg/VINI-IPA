@@ -23,6 +23,15 @@ BOOL wq_is_sqlite_header(NSData *head)
     return head.length >= 16 && memcmp(head.bytes, "SQLite format 3\0", 16) == 0;
 }
 
+// sqlite3_total_changes64 arrived with the iOS 15.4 SQLite; before that the
+// int counter is enough for one statement's changes.
+static long long wq_sqlite_total_changes(sqlite3 *db)
+{
+    if (@available(iOS 15.4, *)) return sqlite3_total_changes64(db);
+    return sqlite3_total_changes(db);
+}
+
+static const NSUInteger kWQSQLiteResultBudget = 8 * 1024 * 1024;
 static const NSUInteger kWQSQLitePage = 100;
 static const NSUInteger kWQSQLiteQueryLimit = 1000;
 
@@ -115,7 +124,7 @@ static BOOL wq_sqlite_copy(NSString *src, NSString *dst, NSString **error)
     sqlite3 *db = NULL;
     int rc = sqlite3_open_v2(copy.fileSystemRepresentation, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, NULL);
     if (rc != SQLITE_OK) {
-        *error = db ? @(sqlite3_errmsg(db)) : WQLocalized(@"cannot open the database");
+        *error = db ? WQSQLiteString(sqlite3_errmsg(db)) : WQLocalized(@"cannot open the database");
         if (db) sqlite3_close(db);
         return nil;
     }
@@ -126,7 +135,7 @@ static BOOL wq_sqlite_copy(NSString *src, NSString *dst, NSString **error)
     if (rc == SQLITE_OK) rc = sqlite3_step(probe);
     sqlite3_finalize(probe);
     if (rc != SQLITE_ROW) {
-        *error = @(sqlite3_errmsg(db));
+        *error = WQSQLiteString(sqlite3_errmsg(db));
         sqlite3_close(db);
         return nil;
     }
@@ -165,7 +174,7 @@ static NSString *wq_sqlite_rowid_alias(sqlite3 *db, NSString *table)
     if (sqlite3_prepare_v2(db, info.UTF8String, -1, &stmt, NULL) == SQLITE_OK)
         while (sqlite3_step(stmt) == SQLITE_ROW) {
             const unsigned char *n = sqlite3_column_text(stmt, 1);
-            if (n) [names addObject:@((const char *)n).lowercaseString];
+            if (n) [names addObject:WQSQLiteString((const char *)n).lowercaseString];
         }
     sqlite3_finalize(stmt);
     for (NSString *alias in @[@"rowid", @"_rowid_", @"oid"]) {
@@ -184,28 +193,33 @@ static NSString *wq_sqlite_rowid_alias(sqlite3 *db, NSString *table)
 // Text typed for a field, bound the way the field held its value before:
 // numbers stay numbers when the text is one; everything else is text (the
 // column's affinity may still convert it).
-static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, int previousType)
+static BOOL wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, int previousType)
 {
     NSString *t = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     NSScanner *scanner = [NSScanner scannerWithString:t];
     scanner.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     long long i = 0;
     double d = 0;
-    if (previousType == SQLITE_INTEGER && [scanner scanLongLong:&i] && scanner.isAtEnd) { sqlite3_bind_int64(stmt, index, i); return; }
+    // NSScanner clamps an out-of-range integer to LLONG_MAX and says YES:
+    // such a value goes on as a real, as SQLite itself reads the literal.
+    BOOL integer = wq_sqlite_exact_integer(t, &i);
+    if (previousType == SQLITE_INTEGER && integer) { sqlite3_bind_int64(stmt, index, i); return YES; }
     scanner.scanLocation = 0;
-    if ((previousType == SQLITE_FLOAT || previousType == SQLITE_INTEGER) && [scanner scanDouble:&d] && scanner.isAtEnd) {
+    if ((previousType == SQLITE_FLOAT || previousType == SQLITE_INTEGER) && [scanner scanDouble:&d] && scanner.isAtEnd && isfinite(d)) {
         sqlite3_bind_double(stmt, index, d);
-        return;
+        return YES;
     }
-    NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data];
+    // Text that can't be encoded is refused, not written as '' (review DR-29).
+    NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
+    if (!utf8) return NO;
     sqlite3_bind_text(stmt, index, utf8.length ? utf8.bytes : "", (int)utf8.length, SQLITE_TRANSIENT);
+    return YES;
 }
 
 @interface WQSQLiteRowViewController : UITableViewController <WQUnsavedEditing>
 - (instancetype)initWithSnapshot:(WQSQLiteSnapshot *)snapshot table:(nullable NSString *)table rowidAlias:(nullable NSString *)alias
                            rowid:(long long)rowid columns:(NSArray<NSString *> *)columns values:(NSArray<NSString *> *)values
                            types:(NSArray<NSNumber *> *)types title:(NSString *)title;
-@property (nonatomic, copy, nullable) void (^onChange)(NSNumber *oldRowid, NSNumber *newRowid, NSArray<NSString *> *values, NSArray<NSNumber *> *types);
 @end
 
 @implementation WQSQLiteRowViewController {
@@ -213,6 +227,7 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
     NSString *_table, *_alias;
     long long _rowid;
     BOOL _updating;
+    BOOL _fullLoaded;                 // the values are whole, not the list's previews
     NSArray<NSString *> *_columns;
     NSArray<NSString *> *_values;
     NSArray<NSNumber *> *_types;
@@ -230,12 +245,55 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
         _columns = [columns copy];
         _values = [values copy];
         _types = [types copy];
+        // A table row comes from the list as a preview (long values cut);
+        // it is read whole when the screen opens. Query results are whole.
+        _fullLoaded = !(table && alias);
         self.title = title;
     }
     return self;
 }
 
-- (BOOL)editable { return _snapshot.editing && _table && _alias && !_updating; }
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    if (!_fullLoaded) [self loadFullRow];
+}
+
+- (void)loadFullRow
+{
+    WQSQLiteSnapshot *snapshot = _snapshot;
+    NSString *sql = [NSString stringWithFormat:@"SELECT * FROM %@ WHERE %@ = ?", wq_sqlite_quote_identifier(_table), _alias];
+    long long rowid = _rowid;
+    NSUInteger count = _columns.count;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(snapshot.queue, ^{
+        NSMutableArray *values = nil, *types = nil;
+        sqlite3_stmt *stmt = NULL;
+        if (sqlite3_prepare_v2(snapshot.db, sql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
+            sqlite3_bind_int64(stmt, 1, rowid);
+            if (sqlite3_step(stmt) == SQLITE_ROW && (NSUInteger)sqlite3_column_count(stmt) == count) {
+                values = [NSMutableArray new];
+                types = [NSMutableArray new];
+                for (int i = 0; i < (int)count; i++) {
+                    int kind = 0;
+                    [values addObject:wq_sqlite_value(stmt, i, YES, &kind)];
+                    [types addObject:@(kind)];
+                }
+            }
+        }
+        sqlite3_finalize(stmt);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            typeof(self) strongSelf = weakSelf;
+            if (!strongSelf || !values) return;   // gone: the preview stays, and editing stays off
+            strongSelf->_values = values;
+            strongSelf->_types = types;
+            strongSelf->_fullLoaded = YES;
+            [strongSelf.tableView reloadData];
+        });
+    });
+}
+
+- (BOOL)editable { return _snapshot.editing && _table && _alias && !_updating && _fullLoaded; }
 
 - (BOOL)wq_needsLeaveConfirmation { return NO; }
 - (void)confirmLeaveThen:(void (^)(void))proceed
@@ -295,7 +353,11 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
         [self setColumn:column text:nil];
     })];
     [alert addAction:wq_alert_action(@"Save", UIAlertActionStyleDefault, ^(UIAlertAction *__unused a) {
-        [self setColumn:column text:alert.textFields.firstObject.text ?: @""];
+        NSString *typed = alert.textFields.firstObject.text ?: @"";
+        // Unchanged text writes nothing: a NULL stays NULL instead of
+        // becoming '', and a number keeps its exact value (review DR-29).
+        if ([typed isEqualToString:current]) return;
+        [self setColumn:column text:typed];
     })];
     alert.preferredAction = alert.actions.lastObject;
     [self presentViewController:alert animated:YES completion:nil];
@@ -317,17 +379,19 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
         long long updatedRowid = rowid;
         sqlite3_stmt *stmt = NULL;
         if (sqlite3_prepare_v2(snapshot.db, sql.UTF8String, -1, &stmt, NULL) != SQLITE_OK) {
-            error = @(sqlite3_errmsg(snapshot.db));
+            error = WQSQLiteString(sqlite3_errmsg(snapshot.db));
         } else {
-            if (text) wq_sqlite_bind_typed(stmt, 1, text, previousType);
+            BOOL bound = YES;
+            if (text) bound = wq_sqlite_bind_typed(stmt, 1, text, previousType);
             else sqlite3_bind_null(stmt, 1);
             sqlite3_bind_int64(stmt, 2, rowid);
-            int rc = sqlite3_step(stmt);
+            int rc = bound ? sqlite3_step(stmt) : SQLITE_MISUSE;
+            if (!bound) error = WQLocalized(@"The text can't be stored as UTF-8, so nothing was changed.");
             if (rc == SQLITE_ROW) {
                 updatedRowid = sqlite3_column_int64(stmt, 0);
-                if (sqlite3_step(stmt) != SQLITE_DONE) error = @(sqlite3_errmsg(snapshot.db));
-            } else {
-                error = rc == SQLITE_DONE ? WQLocalized(@"The row is gone.") : @(sqlite3_errmsg(snapshot.db));
+                if (sqlite3_step(stmt) != SQLITE_DONE) error = WQSQLiteString(sqlite3_errmsg(snapshot.db));
+            } else if (bound) {
+                error = rc == SQLITE_DONE ? WQLocalized(@"The row is gone.") : WQSQLiteString(sqlite3_errmsg(snapshot.db));
             }
         }
         sqlite3_finalize(stmt);
@@ -357,7 +421,6 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
             if (values) {
                 self->_values = values;
                 self->_types = types;
-                if (self.onChange) self.onChange(@(rowid), @(updatedRowid), values, types);
             } else {
                 // The list re-reads itself (the generation changed); this
                 // screen would show the old values, so stop offering edits.
@@ -404,9 +467,13 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
     NSMutableArray<NSNumber *> *_rowids;
     NSString *_table, *_alias;       // _alias: how this table's rowid is reached, if it has one
     BOOL _aliasResolved;
+    BOOL _deletesAreLocal;          // no triggers or foreign keys: deleting affects only its own row
     NSUInteger _generation;
     NSUInteger _loadEpoch;            // bumps when the shown rows are thrown away
-    BOOL _loading, _done;
+    BOOL _loading, _done, _budgetReached;
+    NSUInteger _resultCost;
+    NSUInteger _restoreRows;          // after a reload: read this many rows again, then
+    CGPoint _restoreOffset;           // scroll back to where the list was
     NSString *_error;
     NSMutableArray<NSString *> *_exportDirs;
     BOOL _exporting;
@@ -436,18 +503,29 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
 {
     [super viewWillAppear:animated];
     // Changed through SQL (or another screen) since these rows were read.
-    if (_generation != _snapshot.generation && (_rows.count || _done)) {
-        _generation = _snapshot.generation;
-        _loadEpoch++;
-        [_rows removeAllObjects];
-        [_types removeAllObjects];
-        [_rowids removeAllObjects];
-        _done = NO;
-        _error = nil;
-        _columns = nil;
-        [self.tableView reloadData];
-        [self loadMore];
+    if (_generation != _snapshot.generation && (_rows.count || _done)) [self reloadAllRows];
+}
+
+- (void)reloadAllRows
+{
+    // Back from editing row 500: read as many rows as were shown and keep the
+    // place, instead of starting again at the top.
+    if (!_restoreRows) {
+        _restoreRows = _rows.count;
+        _restoreOffset = self.tableView.contentOffset;
     }
+    _generation = _snapshot.generation;
+    _loadEpoch++;
+    [_rows removeAllObjects];
+    [_types removeAllObjects];
+    [_rowids removeAllObjects];
+    _done = NO;
+    _resultCost = 0;
+    _budgetReached = NO;
+    _error = nil;
+    _columns = nil;
+    [self.tableView reloadData];
+    [self loadMore];
 }
 
 - (instancetype)initWithSnapshot:(WQSQLiteSnapshot *)snapshot sql:(NSString *)sql title:(NSString *)title
@@ -482,10 +560,13 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
     if (_loading || _done) return;
     _loading = YES;
     NSUInteger offset = _rows.count;
-    NSUInteger page = _limit ? _limit : kWQSQLitePage;
+    NSUInteger previousCost = _resultCost;
+    NSUInteger page = _limit ? _limit
+        : _restoreRows > offset ? MIN(MAX(_restoreRows - offset, kWQSQLitePage), (NSUInteger)2000) : kWQSQLitePage;
     WQSQLiteSnapshot *snapshot = _snapshot;
     NSString *table = _table, *knownAlias = _alias;
     BOOL aliasResolved = _aliasResolved;
+    NSNumber *lastRowid = _rowids.count == _rows.count ? _rowids.lastObject : nil;
     NSString *baseSQL = _sql;
     NSUInteger limit = _limit;
     // The page belongs to the rows shown now: a reset, a delete or an edit
@@ -493,10 +574,29 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
     NSUInteger epoch = _loadEpoch, generation = _generation;
     dispatch_async(snapshot.queue, ^{
         NSString *alias = aliasResolved ? knownAlias : (table ? wq_sqlite_rowid_alias(snapshot.db, table) : nil);
-        // Tables page with LIMIT/OFFSET (with their rowid first, if they have
-        // one); a query (which may be a PRAGMA or EXPLAIN, and can't be
-        // wrapped) runs as typed and stops after `limit` rows.
+        // A trigger or a foreign key action can change other rows than the
+        // one edited or deleted here; then the list is read again after a write.
+        BOOL local = NO;
+        if (!aliasResolved && table) {
+            sqlite3_stmt *probe = NULL;
+            if (sqlite3_prepare_v2(snapshot.db, "SELECT 1 FROM sqlite_master WHERE type = 'trigger' OR sql LIKE '%REFERENCES%' LIMIT 1",
+                                   -1, &probe, NULL) == SQLITE_OK)
+                local = sqlite3_step(probe) == SQLITE_DONE;
+            sqlite3_finalize(probe);
+        }
+        // Tables with a rowid page by it ("after the last row shown", in
+        // rowid order, which is the order a plain scan gives anyway): OFFSET
+        // reads and drops every earlier row again, for each page. Other
+        // tables page with LIMIT/OFFSET; a query (which may be a PRAGMA or
+        // EXPLAIN, and can't be wrapped) runs as typed and stops after
+        // `limit` rows.
+        NSUInteger resultCost = previousCost;
+        BOOL budgetReached = NO;
+        NSString *after = offset && lastRowid ? [NSString stringWithFormat:@" WHERE %@ > %lld", alias, lastRowid.longLongValue] : @"";
         NSString *sql = limit ? baseSQL
+            : alias && (!offset || lastRowid)
+                    ? [NSString stringWithFormat:@"SELECT %@ AS \"__wq_rowid\", * FROM %@%@ ORDER BY %@ LIMIT %lu", alias,
+                       wq_sqlite_quote_identifier(table), after, alias, (unsigned long)page]
             : alias ? [NSString stringWithFormat:@"SELECT %@ AS \"__wq_rowid\", * FROM %@ LIMIT %lu OFFSET %lu", alias,
                        wq_sqlite_quote_identifier(table), (unsigned long)page, (unsigned long)offset]
                     : [NSString stringWithFormat:@"SELECT * FROM (%@) LIMIT %lu OFFSET %lu", baseSQL, (unsigned long)page, (unsigned long)offset];
@@ -506,26 +606,43 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
         NSString *error = nil;
         sqlite3_stmt *stmt = NULL;
         if (sqlite3_prepare_v2(snapshot.db, sql.UTF8String, -1, &stmt, NULL) != SQLITE_OK) {
-            error = @(sqlite3_errmsg(snapshot.db));
+            error = WQSQLiteString(sqlite3_errmsg(snapshot.db));
         } else if (!sqlite3_stmt_readonly(stmt)) {
             error = WQLocalized(@"Only read-only statements can run here.");
         } else {
             int count = sqlite3_column_count(stmt);
-            for (int i = first; i < count; i++) [columns addObject:@(sqlite3_column_name(stmt, i) ?: "?")];
+            for (int i = first; i < count; i++) [columns addObject:WQSQLiteString(sqlite3_column_name(stmt, i))];
             int rc = SQLITE_DONE;
             while (rows.count < page && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+                // Results without a rowid keep full values for detail. Reserve
+                // space before decoding, across pages, and admit whole rows.
+                if (!alias) {
+                    NSUInteger remaining = kWQSQLiteResultBudget - resultCost;
+                    NSUInteger cost = 64;
+                    for (int i = first; i < count && cost <= remaining; i++) {
+                        int type = sqlite3_column_type(stmt, i);
+                        NSUInteger bytes = (NSUInteger)sqlite3_column_bytes(stmt, i);
+                        // UTF-16 text, bounded blob hex, plus per-cell bookkeeping.
+                        cost += 128 + (type == SQLITE_BLOB ? 6 * MIN(bytes, (NSUInteger)512) : 2 * bytes);
+                    }
+                    if (cost > remaining) { budgetReached = YES; break; }
+                    resultCost += cost;
+                }
                 NSMutableArray *values = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
                 NSMutableArray *kinds = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
                 for (int i = first; i < count; i++) {
                     int kind = 0;
-                    [values addObject:wq_sqlite_value(stmt, i, YES, &kind)];
+                    // Rows the detail screen can read again by rowid keep only
+                    // a preview here: long text and blobs don't pile up page
+                    // after page. Other results are kept whole.
+                    [values addObject:wq_sqlite_value(stmt, i, !alias, &kind)];
                     [kinds addObject:@(kind)];
                 }
                 [rows addObject:values];
                 [types addObject:kinds];
                 if (alias) [rowids addObject:@(sqlite3_column_int64(stmt, 0))];
             }
-            if (rows.count < page && rc != SQLITE_DONE) error = @(sqlite3_errmsg(snapshot.db));
+            if (!budgetReached && rows.count < page && rc != SQLITE_DONE) error = WQSQLiteString(sqlite3_errmsg(snapshot.db));
         }
         sqlite3_finalize(stmt);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -534,15 +651,27 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
                 [self loadMore];
                 return;
             }
+            if (!self->_aliasResolved) self->_deletesAreLocal = local;
             self->_alias = alias;
             self->_aliasResolved = YES;
-            if (error) { self->_error = error; self->_done = YES; [self.tableView reloadData]; return; }
+            if (error) { self->_error = error; self->_done = YES; self->_restoreRows = 0; [self.tableView reloadData]; return; }
+            self->_resultCost = resultCost;
+            self->_budgetReached = budgetReached;
             if (!self->_columns) self->_columns = columns;
             [self->_rows addObjectsFromArray:rows];
             [self->_types addObjectsFromArray:types];
             [self->_rowids addObjectsFromArray:rowids];
             if (rows.count < page || self->_limit) self->_done = YES;
             [self.tableView reloadData];
+            if (self->_restoreRows) {
+                if (self->_rows.count < self->_restoreRows && !self->_done) { [self loadMore]; return; }
+                self->_restoreRows = 0;
+                UITableView *tv = self.tableView;
+                [tv layoutIfNeeded];
+                CGFloat top = -tv.adjustedContentInset.top;
+                CGFloat bottom = MAX(top, tv.contentSize.height + tv.adjustedContentInset.bottom - tv.bounds.size.height);
+                tv.contentOffset = CGPointMake(self->_restoreOffset.x, MIN(MAX(self->_restoreOffset.y, top), bottom));
+            }
         });
     });
 }
@@ -556,7 +685,7 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
 {
     if (_error || !_columns) return nil;
     NSString *more = _done ? @"" : @"+";
-    if (_limit && _rows.count >= _limit) more = WQLocalizedFormat(@" (first %lu)", (unsigned long)_limit);
+    if (_budgetReached || (_limit && _rows.count >= _limit)) more = WQLocalizedFormat(@" (first %lu)", (unsigned long)_rows.count);
     return WQLocalizedFormat(@"%lu%@ rows · %lu columns", (unsigned long)_rows.count, more, (unsigned long)_columns.count);
 }
 
@@ -566,7 +695,7 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
         ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"row"];
     UIListContentConfiguration *c = cell.defaultContentConfiguration;
     if (_error || !_rows.count) {
-        c.text = _error ?: WQLocalized(@"No rows");
+        c.text = _error ?: (_budgetReached ? WQLocalized(@"Value too large") : WQLocalized(@"No rows"));
         c.textProperties.color = _error ? UIColor.systemRedColor : UIColor.secondaryLabelColor;
         c.textProperties.numberOfLines = 0;
         cell.contentConfiguration = c;
@@ -602,18 +731,8 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
                    rowid:hasRowid ? _rowids[row].longLongValue : 0 columns:_columns values:_rows[row]
                    types:row < _types.count ? _types[row] : @[]
                    title:WQLocalizedFormat(@"Row %ld", (long)indexPath.row + 1)];
-    __weak typeof(self) weakSelf = self;
-    detail.onChange = ^(NSNumber *oldRowid, NSNumber *newRowid, NSArray<NSString *> *values, NSArray<NSNumber *> *types) {
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        NSUInteger at = [strongSelf->_rowids indexOfObject:oldRowid];
-        if (at == NSNotFound) return;
-        strongSelf->_rowids[at] = newRowid;
-        strongSelf->_rows[at] = values;
-        strongSelf->_types[at] = types;
-        strongSelf->_generation = strongSelf->_snapshot.generation;
-        [strongSelf.tableView reloadData];
-    };
+    // UPDATE can remove another row through ON CONFLICT REPLACE. The
+    // snapshot generation refreshes this list on return from the editor.
     [self.navigationController pushViewController:detail animated:YES];
 }
 
@@ -637,15 +756,16 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
     dispatch_async(snapshot.queue, ^{
         NSString *error = nil;
         sqlite3_stmt *stmt = NULL;
-        if (sqlite3_prepare_v2(snapshot.db, sql.UTF8String, -1, &stmt, NULL) != SQLITE_OK) error = @(sqlite3_errmsg(snapshot.db));
+        if (sqlite3_prepare_v2(snapshot.db, sql.UTF8String, -1, &stmt, NULL) != SQLITE_OK) error = WQSQLiteString(sqlite3_errmsg(snapshot.db));
         else {
             sqlite3_bind_int64(stmt, 1, rowid.longLongValue);
-            if (sqlite3_step(stmt) != SQLITE_DONE) error = @(sqlite3_errmsg(snapshot.db));
+            if (sqlite3_step(stmt) != SQLITE_DONE) error = WQSQLiteString(sqlite3_errmsg(snapshot.db));
         }
         sqlite3_finalize(stmt);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (error) { done(NO); wq_alert(self, @"Cannot delete", error); return; }
             [snapshot changed];
+            if (!self->_deletesAreLocal) { done(YES); [self reloadAllRows]; return; }
             self->_generation = snapshot.generation;
             NSUInteger at = [self->_rowids indexOfObject:rowid];
             if (at != NSNotFound) {
@@ -739,7 +859,7 @@ static void wq_sqlite_bind_typed(sqlite3_stmt *stmt, int index, NSString *text, 
         [_textView.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:8],
         [_textView.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-8],
     ]];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:WQLocalizedNullable(@"Run") style:UIBarButtonItemStyleProminent
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:WQLocalizedNullable(@"Run") style:wq_primary_button_style()
                                                                              target:self action:@selector(run)];
     [_textView becomeFirstResponder];
 }
@@ -808,7 +928,11 @@ static int wq_sqlite_edit_authorizer(void *__unused context, int action, const c
                 returnsRows = sqlite3_column_count(stmt) > 0;
             }
             sqlite3_finalize(stmt);
-            if (rc != SQLITE_OK) { error = @(sqlite3_errmsg(db)); break; }
+            // After a write, a later statement may only compile once the
+            // earlier ones ran (CREATE TABLE t; INSERT INTO t …): leave its
+            // errors to the run inside the savepoint.
+            if (rc != SQLITE_OK && writes) break;
+            if (rc != SQLITE_OK) { error = WQSQLiteString(sqlite3_errmsg(db)); break; }
             cursor = tail;
         }
 
@@ -817,25 +941,25 @@ static int wq_sqlite_edit_authorizer(void *__unused context, int action, const c
             if (writes && !editing) {
                 error = WQLocalized(@"Only read-only statements (SELECT, read-only PRAGMA, EXPLAIN) can run here. Tap Edit on the database screen to change it.");
             } else if (writes) {
-                long long before = sqlite3_total_changes64(db);
+                long long before = wq_sqlite_total_changes(db);
                 int rc = sqlite3_exec(db, "SAVEPOINT wq_edit", NULL, NULL, NULL);
                 if (rc == SQLITE_OK) {
                     sqlite3_set_authorizer(db, wq_sqlite_edit_authorizer, NULL);
                     rc = sqlite3_exec(db, sql.UTF8String, NULL, NULL, NULL);
                     sqlite3_set_authorizer(db, NULL, NULL);
-                    if (rc != SQLITE_OK) error = @(sqlite3_errmsg(db));
+                    if (rc != SQLITE_OK) error = WQSQLiteString(sqlite3_errmsg(db));
                     sqlite3_progress_handler(db, 0, NULL, NULL);
                     if (rc == SQLITE_OK && !cancellation.isCancelled) {
                         committed = sqlite3_exec(db, "RELEASE wq_edit", NULL, NULL, NULL) == SQLITE_OK;
-                        if (!committed) error = @(sqlite3_errmsg(db));
+                        if (!committed) error = WQSQLiteString(sqlite3_errmsg(db));
                     }
                     if (!committed) {
                         sqlite3_exec(db, "ROLLBACK TO wq_edit", NULL, NULL, NULL);
                         sqlite3_exec(db, "RELEASE wq_edit", NULL, NULL, NULL);
                     }
-                    changed = sqlite3_total_changes64(db) - before;
+                    changed = wq_sqlite_total_changes(db) - before;
                 } else {
-                    error = @(sqlite3_errmsg(db));
+                    error = WQSQLiteString(sqlite3_errmsg(db));
                 }
             } else if (statements == 0) {
                 error = WQLocalized(@"Nothing to run.");
@@ -908,9 +1032,9 @@ static int wq_sqlite_edit_authorizer(void *__unused context, int action, const c
 {
     [super viewDidLoad];
     __weak typeof(self) weakSelf = self;
-    self.navigationItem.backAction = [UIAction actionWithHandler:^(UIAction *__unused a) {
+    wq_set_back_action(self, ^{
         [weakSelf confirmLeaveThen:^{ [weakSelf.navigationController popViewControllerAnimated:YES]; }];
-    }];
+    });
     [self updateButtons];
     [self openSnapshot];
 }
@@ -959,7 +1083,7 @@ static int wq_sqlite_edit_authorizer(void *__unused context, int action, const c
                                -1, &stmt, NULL) == SQLITE_OK) {
             while (sqlite3_step(stmt) == SQLITE_ROW) {
                 const unsigned char *name = sqlite3_column_text(stmt, 0), *type = sqlite3_column_text(stmt, 1);
-                if (name && type) [tables addObject:@{ @"name": @((const char *)name), @"type": @((const char *)type) }];
+                if (name && type) [tables addObject:@{ @"name": WQSQLiteString((const char *)name), @"type": WQSQLiteString((const char *)type) }];
             }
         }
         sqlite3_finalize(stmt);
@@ -983,7 +1107,7 @@ static int wq_sqlite_edit_authorizer(void *__unused context, int action, const c
     sql.enabled = _snapshot != nil && !_saving;
     NSMutableArray *items = [NSMutableArray new];
     if (_snapshot.editing) {
-        UIBarButtonItem *save = [[UIBarButtonItem alloc] initWithTitle:WQLocalizedNullable(@"Save") style:UIBarButtonItemStyleProminent
+        UIBarButtonItem *save = [[UIBarButtonItem alloc] initWithTitle:WQLocalizedNullable(@"Save") style:wq_primary_button_style()
                                                                 target:self action:@selector(confirmSave)];
         save.enabled = _snapshot.dirty && !_saving;
         [items addObject:save];
@@ -1010,10 +1134,20 @@ static int wq_sqlite_edit_authorizer(void *__unused context, int action, const c
     [alert addAction:wq_alert_action(@"Cancel", UIAlertActionStyleCancel, nil)];
     [alert addAction:wq_alert_action(@"Edit", UIAlertActionStyleDefault, ^(UIAlertAction *__unused a) {
         WQSQLiteSnapshot *snapshot = self->_snapshot;
-        dispatch_sync(snapshot.queue, ^{ sqlite3_exec(snapshot.db, "PRAGMA query_only = OFF", NULL, NULL, NULL); });
-        snapshot.editing = YES;
-        [self updateButtons];
-        [self.tableView reloadData];
+        // Not dispatch_sync: the queue may be counting rows of a large
+        // database, and the main thread would wait for all of it. The
+        // counts are stopped (their statement too) and start again after.
+        [self->_counting cancel];
+        dispatch_async(snapshot.queue, ^{
+            sqlite3_exec(snapshot.db, "PRAGMA query_only = OFF", NULL, NULL, NULL);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (snapshot != self->_snapshot) return;
+                snapshot.editing = YES;
+                [self updateButtons];
+                [self.tableView reloadData];
+                [self countRows];
+            });
+        });
     })];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -1089,8 +1223,10 @@ static int wq_sqlite_edit_authorizer(void *__unused context, int action, const c
     _counting = counting;
     __weak typeof(self) weakSelf = self;
     dispatch_async(snapshot.queue, ^{
+        // Lets a cancel end a count(*) that is already running.
+        sqlite3_progress_handler(snapshot.db, 20000, wq_sqlite_cancel_query, (__bridge void *)counting);
         for (NSDictionary *table in tables) {
-            if (!weakSelf || counting.isCancelled) return;
+            if (!weakSelf || counting.isCancelled) break;
             if (![table[@"type"] isEqualToString:@"table"]) continue;
             NSString *sql = [@"SELECT count(*) FROM " stringByAppendingString:wq_sqlite_quote_identifier(table[@"name"])];
             sqlite3_stmt *stmt = NULL;
@@ -1107,6 +1243,7 @@ static int wq_sqlite_edit_authorizer(void *__unused context, int action, const c
                 [strongSelf.tableView reloadData];
             });
         }
+        sqlite3_progress_handler(snapshot.db, 0, NULL, NULL);
     });
 }
 

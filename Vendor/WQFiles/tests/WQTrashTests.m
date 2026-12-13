@@ -4,6 +4,7 @@
 #define WQ_ACCESS_TESTING 1
 #import "../WQAccess.m"
 #import "../WQTrash.m"
+#import "../WQSQLiteSave.m"
 #include <stdlib.h>
 #include <sys/stat.h>
 SecTaskRef SecTaskCreateFromSelf(CFAllocatorRef allocator) { (void)allocator; return NULL; }
@@ -79,6 +80,12 @@ int main(void)
               @"count tells regular files (backed up) from links and special files (not backed up)");
         WQTreeCount limited = wq_tree_count(tree, 2);
         check(limited.state == WQTreeCountLimited, @"count reports when it stopped at the limit");
+        NSString *flat = [data stringByAppendingPathComponent:@"Flat"];
+        [fm createDirectoryAtPath:flat withIntermediateDirectories:YES attributes:nil error:nil];
+        for (int i = 0; i < 5; i++) put([flat stringByAppendingPathComponent:[NSString stringWithFormat:@"f%d", i]], @"x");
+        WQTreeCount flatCount = wq_tree_count(flat, 2);
+        check(flatCount.state == WQTreeCountLimited && flatCount.regular == 2, @"count stops at the limit inside one folder");
+        [fm removeItemAtPath:flat error:nil];
         WQTreeCount single = wq_tree_count([tree stringByAppendingPathComponent:@"link"], 10);
         check(single.regular == 0 && single.other == 1 && single.state == WQTreeCountExact, @"count of a single link");
         NSString *locked = [data stringByAppendingPathComponent:@"Locked"];
@@ -191,6 +198,26 @@ int main(void)
         bogus.unitPath = [wq_test_backup_root stringByAppendingPathComponent:@"20261112-170700-000-1"];
         check(!wq_restore_deleted(bogus, &error) && ![fm fileExistsAtPath:[data stringByAppendingPathComponent:@"New"]] &&
               [fm fileExistsAtPath:data], @"failed restore removes the folders it created, nothing above");
+        // A SQLite database is restored with its -wal/-shm or not at all.
+        NSString *dbDir = [data stringByAppendingPathComponent:@"DbSet"];
+        check([fm createDirectoryAtPath:dbDir withIntermediateDirectories:YES attributes:nil error:nil], @"database fixture folder");
+        NSMutableData *dbBytes = [NSMutableData dataWithBytes:"SQLite format 3" length:16];
+        [dbBytes increaseLengthBy:4080];
+        NSString *dbBackup = [base stringByAppendingPathComponent:@"app.sqlite.backup"];
+        check([dbBytes writeToFile:dbBackup atomically:YES], @"database backup fixture");
+        WQDeletedItem *db = [WQDeletedItem new];
+        db.originalPath = [dbDir stringByAppendingPathComponent:@"app.sqlite"];
+        db.backupPath = dbBackup;
+        db.unitPath = [wq_test_backup_root stringByAppendingPathComponent:@"20261112-170800-000-1"];
+        NSString *liveWAL = [db.originalPath stringByAppendingString:@"-wal"];
+        check([fm createDirectoryAtPath:liveWAL withIntermediateDirectories:NO attributes:nil error:nil], @"a -wal that is not a file");
+        error = nil;
+        check(!wq_restore_deleted(db, &error) && error.length && ![fm fileExistsAtPath:db.originalPath],
+              @"a -wal that can't be reset refuses the restore before the database is put back");
+        check([fm removeItemAtPath:liveWAL error:nil], @"remove the blocking -wal");
+        put(liveWAL, @"stale pages of another database");
+        check(wq_restore_deleted(db, &error) && [[NSData dataWithContentsOfFile:db.originalPath] isEqual:dbBytes] &&
+              [NSData dataWithContentsOfFile:liveWAL].length == 0, @"a stale -wal is emptied when the database is restored");
         [fm removeItemAtPath:base error:nil];
         puts("All Recently Deleted tests passed.");
     }

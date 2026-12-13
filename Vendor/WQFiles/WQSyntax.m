@@ -5,6 +5,9 @@
 
 #import "WQSyntax.h"
 
+// How long one highlighting run may take before it is given up.
+static const CFTimeInterval kWQSyntaxTimeLimit = 4.0;
+
 const NSUInteger kWQSyntaxMaxLength = 1024 * 1024;
 
 // Each rule is @[kind, pattern], the pattern with non-capturing groups only;
@@ -12,9 +15,12 @@ const NSUInteger kWQSyntaxMaxLength = 1024 * 1024;
 // that matched gives the token kind. Earlier rules win where two could start
 // at one place.
 
-static NSString *const kDQ = @"\"(?:[^\"\\\\\\n]|\\\\.)*\"";   // "…" on one line, with escapes
-static NSString *const kSQ = @"'(?:[^'\\\\\\n]|\\\\.)*'";
-static NSString *const kBQ = @"`(?:[^`\\\\]|\\\\.)*`";
+// Atomic groups (a possessive *+ is not enough inside an alternation): a
+// long literal (an embedded base64 blob) otherwise
+// overflows the matcher's backtracking stack, and highlighting ends there.
+static NSString *const kDQ = @"\"(?>[^\"\\\\\\n]*)(?>(?:\\\\.(?>[^\"\\\\\\n]*))*)\"";   // "…" on one line, with escapes
+static NSString *const kSQ = @"'(?>[^'\\\\\\n]*)(?>(?:\\\\.(?>[^'\\\\\\n]*))*)'";
+static NSString *const kBQ = @"`(?>[^`\\\\]*)(?>(?:\\\\.(?>[^`\\\\]*))*)`";
 static NSString *const kNumber = @"\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)[uUlLfF]*\\b";
 static NSString *const kSlashComments = @"//[^\\n]*|/\\*[\\s\\S]*?(?:\\*/|$(?![\\s\\S]))";
 static NSString *const kHashComment = @"#[^\\n]*";
@@ -103,10 +109,14 @@ static NSArray *wq_language_rules(NSString *language, NSRegularExpressionOptions
             @[@(WQSyntaxComment), @"/\\*[\\s\\S]*?(?:\\*/|$(?![\\s\\S]))"],
             @[@(WQSyntaxString), [NSString stringWithFormat:@"%@|%@", kDQ, kSQ]],
             @[@(WQSyntaxPreprocessor), @"@[\\w-]+"],
-            @[@(WQSyntaxKey), @"(?<![\\w-])-{0,2}[A-Za-z][\\w-]*(?=\\s*:(?![:\\w]*\\s*\\{))"],
+            // Possessive names and a bounded look-ahead for "{": an unquoted
+            // url(data:…) made every name rescan the rest of the blob.
+            @[@(WQSyntaxKey), @"(?<![\\w-])-{0,2}[A-Za-z][\\w-]*+(?=\\s*:(?![:\\w]{0,200}\\s*\\{))"],
             @[@(WQSyntaxNumber), @"#[0-9a-fA-F]{3,8}\\b|-?\\b\\d+(?:\\.\\d+)?(?:px|em|rem|%|vh|vw|s|ms|pt|deg)?"],
             @[@(WQSyntaxKeyword), @"!important\\b"],
-            @[@(WQSyntaxTag), @"[.#]?[A-Za-z_][\\w-]*(?=[^{};]*\\{)"],
+            // A class or id starts at its "." or "#" wherever that stands
+            // ("div.foo", "li#main"); a bare name only at a word start.
+            @[@(WQSyntaxTag), @"(?:[.#]|(?<![\\w-]))[A-Za-z_][\\w-]*+(?=[^{};]{0,400}\\{)"],
         ];
     }
     if ([language isEqualToString:@"sql"]) {
@@ -121,9 +131,9 @@ static NSArray *wq_language_rules(NSString *language, NSRegularExpressionOptions
     }
     if ([language isEqualToString:@"ini"]) {
         return @[
-            @[@(WQSyntaxComment), @"^\\s*[#;][^\\n]*"],
-            @[@(WQSyntaxTag), @"^\\s*\\[[^\\]\\n]*\\]"],
-            @[@(WQSyntaxKey), @"^\\s*[\\w.$-]+(?=\\s*[=:])"],
+            @[@(WQSyntaxComment), @"^[ \\t]*[#;][^\\n]*"],
+            @[@(WQSyntaxTag), @"^[ \\t]*\\[[^\\]\\n]*\\]"],
+            @[@(WQSyntaxKey), @"^[ \\t]*[\\w.$-]+(?=\\s*[=:])"],
             @[@(WQSyntaxString), [NSString stringWithFormat:@"%@|%@", kDQ, kSQ]],
             @[@(WQSyntaxKeyword), @"\\b(?:true|false|yes|no|on|off|null)\\b"],
             @[@(WQSyntaxNumber), kNumber],
@@ -133,7 +143,7 @@ static NSArray *wq_language_rules(NSString *language, NSRegularExpressionOptions
         return @[
             @[@(WQSyntaxComment), @"(?:^|(?<=\\s))#[^\\n]*"],
             @[@(WQSyntaxPreprocessor), @"^(?:---|\\.\\.\\.)\\s*$"],
-            @[@(WQSyntaxKey), @"^\\s*(?:-\\s+)?[^\\s#:\\-\"'][^:#\\n]*(?=:(?:\\s|$))"],
+            @[@(WQSyntaxKey), @"^[ \\t]*(?:-\\s+)?[^\\s#:\\-\"'][^:#\\n]*(?=:(?:\\s|$))"],
             @[@(WQSyntaxString), [NSString stringWithFormat:@"%@|%@", kDQ, kSQ]],
             @[@(WQSyntaxKeyword), @"\\b(?:true|false|yes|no|on|off|null)\\b|~"],
             @[@(WQSyntaxNumber), kNumber],
@@ -146,7 +156,7 @@ static NSArray *wq_language_rules(NSString *language, NSRegularExpressionOptions
             @[@(WQSyntaxTag), @"\\[[^\\]\\n]*\\]\\([^)\\n]*\\)"],
             @[@(WQSyntaxAttribute), @"\\*\\*[^*\\n]+\\*\\*|__[^_\\n]+__"],
             @[@(WQSyntaxComment), @"^>[^\\n]*"],
-            @[@(WQSyntaxNumber), @"^\\s*(?:[-*+]|\\d+\\.)(?=\\s)"],
+            @[@(WQSyntaxNumber), @"^[ \\t]*(?:[-*+]|\\d+\\.)(?=\\s)"],
         ];
     }
     // Hash-comment languages.
@@ -159,7 +169,7 @@ static NSArray *wq_language_rules(NSString *language, NSRegularExpressionOptions
             @[@(WQSyntaxPreprocessor), @"\\A#![^\\n]*"],
             @[@(WQSyntaxComment), [language isEqualToString:@"shell"] ? @"(?:^|(?<=[\\s;]))#[^\\n]*" : kHashComment],
             @[@(WQSyntaxString), strings],
-            @[@(WQSyntaxPreprocessor), [language isEqualToString:@"python"] ? @"^\\s*@[\\w.]+" : @"\\$\\{[^}\\n]*\\}|\\$[\\w@#?$!*-]"],
+            @[@(WQSyntaxPreprocessor), [language isEqualToString:@"python"] ? @"^[ \\t]*@[\\w.]+" : @"\\$\\{[^}\\n]*\\}|\\$[\\w@#?$!*-]"],
             @[@(WQSyntaxKeyword), wq_words(hash[language])],
             @[@(WQSyntaxNumber), kNumber],
         ];
@@ -183,8 +193,8 @@ static NSArray *wq_language_rules(NSString *language, NSRegularExpressionOptions
         return @[
             @[@(WQSyntaxComment), kSlashComments],
             @[@(WQSyntaxString), strings],
-            @[@(WQSyntaxPreprocessor), c ? [@"^\\s*#\\s*\\w+|" stringByAppendingString:kObjCDirectives]
-                                         : @"^\\s*#!\\[?[^\\n]*|@[A-Za-z_]\\w*"],
+            @[@(WQSyntaxPreprocessor), c ? [@"^[ \\t]*#\\s*\\w+|" stringByAppendingString:kObjCDirectives]
+                                         : @"^[ \\t]*#!\\[?[^\\n]*|@[A-Za-z_]\\w*"],
             @[@(WQSyntaxKeyword), wq_words(cLike[language])],
             @[@(WQSyntaxNumber), kNumber],
         ];
@@ -279,9 +289,18 @@ NSData *wq_syntax_tokens(NSString *text, NSString *language, BOOL (^cancelled)(v
     NSMutableData *tokens = [NSMutableData new];
     __block BOOL stopped = NO;
     __block NSUInteger checked = 0;
-    [regex enumerateMatchesInString:text options:0 range:NSMakeRange(0, text.length)
-                         usingBlock:^(NSTextCheckingResult *match, NSMatchingFlags __unused flags, BOOL *stop) {
-        if (cancelled && ++checked % 512 == 0 && cancelled()) { stopped = YES; *stop = YES; return; }
+    // Progress reports arrive during a long search as well, not only at a
+    // match: without them a stretch with no match (or one slow match) could
+    // not be cancelled, and each edit started another run beside it. The
+    // time limit is for text a rule handles badly (a file of unclosed
+    // brackets): plain text after a few seconds beats cores busy for minutes.
+    CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
+    [regex enumerateMatchesInString:text options:NSMatchingReportProgress range:NSMakeRange(0, text.length)
+                         usingBlock:^(NSTextCheckingResult *match, NSMatchingFlags flags, BOOL *stop) {
+        BOOL progress = (flags & NSMatchingProgress) != 0;
+        if (progress || ++checked % 512 == 0) {
+            if ((cancelled && cancelled()) || CFAbsoluteTimeGetCurrent() - started > kWQSyntaxTimeLimit) { stopped = YES; *stop = YES; return; }
+        }
         if (!match || match.range.length == 0) return;
         for (NSUInteger g = 1; g < match.numberOfRanges && g <= kinds.count; g++) {
             NSRange r = [match rangeAtIndex:g];

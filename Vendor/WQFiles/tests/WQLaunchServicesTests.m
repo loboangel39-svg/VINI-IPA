@@ -37,9 +37,10 @@ static NSData *StoreWithName(NSString *displayName)
     Put32(data, recordOffset + 8 + 0x0c, 1u << 2);
     Put32(data, recordOffset + 8 + 0x6c, 2u << 2);
     Put32(data, recordOffset + 8 + 0x74, 3u << 2);
+    Put32(data, recordOffset + 8 + 0x00, 4u << 2);   // .app path: an app record, not a document type
 
-    NSArray<NSString *> *values = @[@"com.example.international", @"Example", displayName];
-    NSArray<NSNumber *> *offsets = @[@(idOffset), @(nameOffset), @(displayOffset)];
+    NSArray<NSString *> *values = @[@"com.example.international", @"Example", displayName, @"/Applications/Example.app"];
+    NSArray<NSNumber *> *offsets = @[@(idOffset), @(nameOffset), @(displayOffset), @(0x10c0)];
     for (NSUInteger i = 0; i < values.count; i++) {
         NSData *utf8 = [values[i] dataUsingEncoding:NSUTF8StringEncoding];
         NSUInteger offset = offsets[i].unsignedIntegerValue;
@@ -63,6 +64,11 @@ static NSData *StoreWithTruncatedDisplayName(void)
     Put32(data, recordOffset + 8 + 0x0c, 1u << 2);
     Put32(data, recordOffset + 8 + 0x6c, 3u << 2);
     Put32(data, recordOffset + 8 + 0x74, 3u << 2);
+    Put32(data, recordOffset + 8 + 0x00, 4u << 2);   // .app path: an app record
+    NSData *appPath = [@"/Applications/Example.app" dataUsingEncoding:NSUTF8StringEncoding];
+    Put32(data, 0x10c0, 4u);
+    Put32(data, 0x10c0 + 4, (uint32_t)appPath.length);
+    memcpy(bytes + 0x10c0 + 8, appPath.bytes, appPath.length);
 
     NSData *bundleID = [@"com.example.international" dataUsingEncoding:NSUTF8StringEncoding];
     Put32(data, idOffset, 1u);
@@ -172,6 +178,16 @@ static NSData *StoreWithContainers(void)
     PutString(data, 0x1280, 6, kSharedPath);
     PutString(data, 0x1300, 7, @"com.example.other");
     PutString(data, 0x1380, 8, [[kBundleContainer substringFromIndex:8] stringByAppendingString:@"/Example.app/"]);
+    // A record of the same size for a document type the app opens: its id,
+    // a localized type name where the app name would be, no container and no
+    // .app path. Never an app name (iOS 26.5: UC Browser = "Shell Script").
+    const NSUInteger docType = 0xb00;
+    Put32(data, docType + 4, 0x250);
+    Put32(data, docType + 8 + 0x0c, 9u << 2);
+    Put32(data, docType + 8 + 0x6c, 10u << 2);
+    Put32(data, docType + 8 + 0x74, 10u << 2);
+    PutString(data, 0x1400, 9, @"com.example.opener");
+    PutString(data, 0x1480, 10, @"\uC178 \uC2A4\uD06C\uB9BD\uD2B8");
     return data;
 }
 
@@ -192,6 +208,14 @@ static void TestContainerMapping(NSString *path)
     WQCheck(wq_bundle_id_for_container([kBundleContainer stringByAppendingString:@"/Example.app"]) == nil);
     // A display name whose length is a multiple of 4 has no terminator.
     WQCheck([wq_display_name(@"com.example.app") isEqualToString:@"AppName8"]);
+    WQCheck(wq_display_name(@"com.example.opener") == nil);
+    // A container no record can be trusted for is still listed (UC Browser
+    // missing from Apps on iOS 26.5); its label comes from the folder.
+    NSArray<NSString *> *all = wq_ls_container_paths(nil);
+    WQCheck([all containsObject:kAppPath]);
+    WQCheck([all containsObject:kPluginPath]);
+    WQCheck([all containsObject:kSharedPath]);
+    WQCheck([[NSSet setWithArray:all] count] == all.count);
 }
 
 // iOS 27.3 (issue #50): app records as on 27.2 (0x25c: +0x0c id, +0x6c
@@ -229,6 +253,19 @@ static void Test27_3Layout(NSString *path)
 
 #ifdef WQ_LS_TESTING
 extern BOOL wq_ls_test_known_layouts_off;
+extern NSData *wq_ls_store_key(const uint8_t *b, size_t n, size_t heap);
+
+// The worked-out layout is cached per store contents: a same-length change
+// in the middle of the store is a new store.
+static void TestLayoutCacheKeySeesMiddleChanges(void)
+{
+    NSMutableData *store = [NSMutableData dataWithLength:400 * 1024];
+    arc4random_buf(store.mutableBytes, store.length);
+    NSData *before = wq_ls_store_key(store.bytes, store.length, 0);
+    WQCheck([before isEqualToData:wq_ls_store_key(store.bytes, store.length, 0)]);
+    ((uint8_t *)store.mutableBytes)[200 * 1024] ^= 0xff;
+    WQCheck(![before isEqualToData:wq_ls_store_key(store.bytes, store.length, 0)]);
+}
 
 // An unknown layout: 0x60-byte records with the bundle id at +0x0c, a type
 // field that repeats one value at +0x04, the container at +0x18 and the
@@ -355,6 +392,32 @@ static void TestLayoutDiagnosticsBudget(void)
 }
 #endif
 
+// Issue #59: App Group folders named by the plists embedded in app records.
+static void TestGroupIDsFromEmbeddedPlists(void)
+{
+    NSString *root = @"/private/var/mobile/Containers/Shared/AppGroup/";
+    NSString *a = [root stringByAppendingString:@"11111111-2222-3333-4444-555555555555"];
+    NSString *b = [root stringByAppendingString:@"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"];   // lower case in the record
+    NSString *c = [root stringByAppendingString:@"99999999-8888-7777-6666-555555555555"];
+    NSMutableData *store = [NSMutableData dataWithLength:300];
+    void (^append)(id) = ^(id plist) {
+        NSData *bin = [NSPropertyListSerialization dataWithPropertyList:plist format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+        [store appendData:bin];
+        [store appendData:[NSMutableData dataWithLength:77]];
+    };
+    append(@{@"__NO_PERSONA__": @{@"group.com.example.a": a, @"group.com.example.b": [b stringByAppendingString:@"/"]}});
+    append(@{@"group.com.example.a": [a stringByReplacingOccurrencesOfString:@"/private/var" withString:@"/var"]});
+    append(@{@"group.com.example.c": c});
+    append(@{@"group.com.other.c": c});   // two ids for one folder: no label
+    append(@[@{@"not a group id": a}]);    // implausible key: ignored
+    NSDictionary *map = wq_ls_group_ids_from_store(store);
+    WQCheck([map[a] isEqualToString:@"group.com.example.a"]);
+    WQCheck([map[[root stringByAppendingString:@"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"]] isEqualToString:@"group.com.example.b"]);
+    WQCheck(map[c] == nil);
+    WQCheck(map.count == 2);
+    WQCheck([wq_ls_group_ids_from_store([NSData data]) count] == 0);
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -368,10 +431,12 @@ int main(void)
             TestStoreHintPublishesSnapshot(path);
             TestLayoutDiagnosticsBudget();
             TestUnknownLayoutGivesNamesOnly(path);
+            TestLayoutCacheKeySeesMiddleChanges();
 #endif
             TestContainerMapping(path);
             Test27_3Layout(path);
             TestOversizedStoreFailsClosed(path);
+            TestGroupIDsFromEmbeddedPlists();
         } @finally {
             [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
             if (oldPreference) [NSUserDefaults.standardUserDefaults setObject:oldPreference forKey:@"WQLaunchServicesStore"];
@@ -408,6 +473,10 @@ NSData *wq_read(NSString *path, NSUInteger maxBytes, NSString **errorText)
     if (maxBytes && data.length > maxBytes) return [data subdataWithRange:NSMakeRange(0, maxBytes)];
     return data;
 }
+
+// The production store discovery asks whether worse_query exists. These
+// fixtures exercise the older scan/database paths, so answer "yes".
+BOOL wq_worse_query_available(void) { return YES; }
 
 NSArray<NSString *> *wq_enumerate(NSString *__unused dir, int64_t __unused maxInode,
                                    WQScanCancellation *__unused cancellation,

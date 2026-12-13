@@ -6,6 +6,33 @@
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
 	<string>WQ Files</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>WQ Files Theme</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>cz.kolbi.wqfiles.theme</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>ZIP Archive (custom inspector)</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.zip-archive</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>WQFiles</string>
 	<key>CFBundleIcons</key>
@@ -50,25 +77,59 @@
 		<string>pl</string>
 		<string>tr</string>
 		<string>th</string>
+		<string>vi</string>
+		<string>ja</string>
+		<string>fr</string>
+		<string>nl</string>
+		<string>sv</string>
+		<string>da</string>
+		<string>nb</string>
+		<string>fi</string>
+		<string>cs</string>
+		<string>sk</string>
+		<string>hu</string>
+		<string>ro</string>
+		<string>el</string>
+		<string>he</string>
+		<string>uk</string>
+		<string>id</string>
+		<string>ms</string>
+		<string>hi</string>
+		<string>bn</string>
+		<string>ta</string>
+		<string>ur</string>
+		<string>fa</string>
+		<string>bg</string>
+		<string>hr</string>
+		<string>sr</string>
+		<string>sl</string>
+		<string>et</string>
+		<string>lv</string>
+		<string>lt</string>
+		<string>is</string>
+		<string>ca</string>
+		<string>fil</string>
 	</array>
 	<key>CFBundleName</key>
 	<string>WQFiles</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.9.8</string>
+	<string>0.9.63</string>
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
 		<string>iPhoneOS</string>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>88</string>
+	<string>135</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>MinimumOSVersion</key>
-	<string>26.0</string>
+	<string>15.0</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Wi-Fi Sharing lets browsers on your network open the folder you share.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -93,6 +154,48 @@
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Apps Manager Backup</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.tigisoftware.adbk</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>adbk</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>WQ Files Theme</string>
+			<key>UTTypeIdentifier</key>
+			<string>cz.kolbi.wqfiles.theme</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>wqtheme</string>
+				</array>
+			</dict>
+		</dict>
 	</array>
 </dict>
 </plist>

@@ -4,9 +4,14 @@
 //
 
 #import "WQSQLiteSave.h"
+#import "WQSQLiteSupport.h"
 #import "WQAccess.h"
+#import "WQAccessSafety.h"
 #import "WQLocalization.h"
 #include <sys/stat.h>
+#include <unistd.h>
+#include <errno.h>
+#include <string.h>
 
 static NSString *wq_sqlite_side(NSString *path, NSString *suffix) { return [path stringByAppendingString:suffix]; }
 
@@ -38,13 +43,13 @@ static BOOL wq_sqlite_pragma_ints(sqlite3 *db, const char *sql, long long *value
 static NSString *wq_sqlite_quick_check(sqlite3 *db)
 {
     sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(db, "PRAGMA quick_check", -1, &stmt, NULL) != SQLITE_OK) return @(sqlite3_errmsg(db));
+    if (sqlite3_prepare_v2(db, "PRAGMA quick_check", -1, &stmt, NULL) != SQLITE_OK) return WQSQLiteString(sqlite3_errmsg(db));
     NSString *result = nil;
     if (sqlite3_step(stmt) == SQLITE_ROW) {
         const unsigned char *text = sqlite3_column_text(stmt, 0);
-        result = text ? @((const char *)text) : @"?";
+        result = text ? WQSQLiteString((const char *)text) : @"?";
     } else {
-        result = @(sqlite3_errmsg(db));
+        result = WQSQLiteString(sqlite3_errmsg(db));
     }
     sqlite3_finalize(stmt);
     return [result isEqualToString:@"ok"] ? nil : result;
@@ -68,7 +73,7 @@ static BOOL wq_sqlite_logical_copy(NSString *main, NSString *wal, NSString *dest
     NSString *problem = nil;
     if (ok && wal && (!wq_sqlite_pragma_ints(db, "PRAGMA wal_checkpoint(TRUNCATE)", ckpt, 3) || ckpt[0] != 0)) ok = NO;
     if (ok && (problem = wq_sqlite_quick_check(db))) ok = NO;
-    if (!ok) *error = problem ?: (db ? @(sqlite3_errmsg(db)) : @"?");
+    if (!ok) *error = problem ?: (db ? WQSQLiteString(sqlite3_errmsg(db)) : @"?");
     if (sqlite3_close(db) != SQLITE_OK && ok) { ok = NO; *error = @"close"; }
     // The checkpoint emptied the -wal; the main file now holds every row.
     if (ok && wal && (wq_sqlite_side_exists(destWAL, &(struct stat){0}) &&
@@ -92,6 +97,10 @@ static BOOL wq_sqlite_fail(NSString **error, NSString *text)
 // the original database when the target app opens it.
 static BOOL wq_sqlite_install(sqlite3 *source, NSString *original, NSString **error)
 {
+    // "/var/…" is a link to "/private/var/…", and SQLITE_OPEN_NOFOLLOW refuses
+    // any link in the path: a database reached through the short form (Go to
+    // Path strips "/private") could be edited but never saved.
+    original = WQCanonicalVarPath(original);
     // SQLite may need to create or open its journal and sidecars itself.
     wq_grant(original.stringByDeletingLastPathComponent);
     sqlite3 *destination = NULL;
@@ -121,7 +130,7 @@ static BOOL wq_sqlite_install(sqlite3 *source, NSString *original, NSString **er
         }
     }
     if (rc != SQLITE_OK && error)
-        *error = destination ? @(sqlite3_errmsg(destination)) : @(sqlite3_errstr(rc));
+        *error = destination ? WQSQLiteString(sqlite3_errmsg(destination)) : WQSQLiteString(sqlite3_errstr(rc));
     sqlite3_close(destination);
     return rc == SQLITE_OK;
 }
@@ -145,7 +154,7 @@ BOOL wq_sqlite_save(sqlite3 *copyDB, NSString *original, NSDictionary *state,
     // Everything into the copy's main file, then make sure it's sound.
     long long ckpt[3] = {0, 0, 0};
     if (!wq_sqlite_pragma_ints(copyDB, "PRAGMA wal_checkpoint(TRUNCATE)", ckpt, 3) || ckpt[0] != 0)
-        return wq_sqlite_fail(error, WQLocalizedFormat(@"The copy could not be prepared for saving (%@).", @(sqlite3_errmsg(copyDB))));
+        return wq_sqlite_fail(error, WQLocalizedFormat(@"The copy could not be prepared for saving (%@).", WQSQLiteString(sqlite3_errmsg(copyDB))));
     NSString *problem = wq_sqlite_quick_check(copyDB);
     if (problem)
         return wq_sqlite_fail(error, WQLocalizedFormat(@"The edited copy failed SQLite's integrity check, so nothing was saved: %@", problem));
@@ -187,6 +196,9 @@ BOOL wq_sqlite_save(sqlite3 *copyDB, NSString *original, NSDictionary *state,
     NSString *writeError = nil;
     if (![wq_sqlite_source_state(original) isEqualToDictionary:state]) {
         [fm removeItemAtPath:dir error:nil];
+        // Nothing was written, so the copy just made of the previous
+        // database is not needed: every refused Save left one in Backups.
+        if (unit) wq_delete_backup(unit, NULL);
         return wq_sqlite_fail(error, WQLocalized(@"The app changed the database since it was opened here. Saving would overwrite those changes: discard yours, close the app and open the database again."));
     }
     BOOL installed = wq_sqlite_install(copyDB, original, &writeError);
@@ -197,4 +209,94 @@ BOOL wq_sqlite_save(sqlite3 *copyDB, NSString *original, NSDictionary *state,
     if (backupUnit) *backupUnit = unit;
     if (newState) *newState = wq_sqlite_source_state(original);
     return YES;
+}
+
+static BOOL wq_sqlite_is_database_file(NSString *path)
+{
+    int fd = wq_open_for_reading(path);
+    if (fd < 0) return NO;
+    char header[16] = {0};
+    BOOL yes = pread(fd, header, sizeof header, 0) == (ssize_t)sizeof header && memcmp(header, "SQLite format 3", 16) == 0;
+    close(fd);
+    return yes;
+}
+
+// What wq_sqlite_restore_sidecars would refuse for sure, checked before the
+// database itself is put back: a failure after that leaves a restored
+// database beside sidecars that don't belong to it.
+BOOL wq_sqlite_restore_sidecars_possible(NSString *original, NSString *backup, NSString **error)
+{
+    if (!wq_sqlite_is_database_file(backup)) return YES;
+    for (NSString *suffix in @[@"-wal", @"-shm"]) {
+        NSString *live = wq_sqlite_side(original, suffix);
+        struct stat st;
+        if (wq_stat(live, &st) && !S_ISREG(st.st_mode))
+            return wq_sqlite_fail(error, WQLocalizedFormat(@"%@ is not a regular file, so the restored database could open with other data. Remove it and restore again.", live.lastPathComponent));
+    }
+    return YES;
+}
+
+BOOL wq_sqlite_restore_sidecars(NSString *original, NSString *backup, NSMutableArray<NSString *> *units, NSString **error)
+{
+    if (!wq_sqlite_is_database_file(backup)) return YES;
+    NSString *dir = nil, *empty = nil, *createdWal = nil;
+    BOOL ok = YES;
+    for (NSString *suffix in @[@"-wal", @"-shm"]) {
+        NSString *live = wq_sqlite_side(original, suffix);
+        struct stat st;
+        if (!wq_stat(live, &st)) {
+            // None: nothing newer on top. But a -wal that was backed up with
+            // the database (both deleted together) holds its latest changes:
+            // without it the database comes back incomplete. A -shm is
+            // rebuilt by SQLite and stays out.
+            NSString *saved = wq_sqlite_side(backup, suffix);
+            struct stat ss;
+            if ([suffix isEqualToString:@"-wal"] && wq_stat(saved, &ss) && S_ISREG(ss.st_mode) && ss.st_size > 0) {
+                NSString *createError = nil;
+                if (!wq_create_file_from(live, saved, &createError)) {
+                    ok = wq_sqlite_fail(error, WQLocalizedFormat(@"%@ could not be reset: %@", live.lastPathComponent, createError ?: @"?"));
+                    break;
+                }
+                createdWal = live;
+                wq_log(@"restore %@: %@ restored with it from the backup", original.lastPathComponent, suffix);
+            }
+            continue;
+        }
+        if (!S_ISREG(st.st_mode)) {
+            ok = wq_sqlite_fail(error, WQLocalizedFormat(@"%@ is not a regular file, so the restored database could open with other data. Remove it and restore again.", live.lastPathComponent));
+            break;
+        }
+        if (st.st_size == 0) {
+            // Empty: nothing newer to keep, but a -wal saved with the
+            // database still holds its latest changes (as when none is here).
+            NSString *saved = wq_sqlite_side(backup, suffix);
+            struct stat ss;
+            if (!([suffix isEqualToString:@"-wal"] && wq_stat(saved, &ss) && S_ISREG(ss.st_mode) && ss.st_size > 0)) continue;
+        }
+        NSString *source = wq_sqlite_side(backup, suffix);
+        struct stat bs;
+        if (!(wq_stat(source, &bs) && S_ISREG(bs.st_mode))) {
+            if (!empty) {
+                dir = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"wq-sqlite-restore-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+                [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+                empty = [dir stringByAppendingPathComponent:@"empty"];
+                [NSFileManager.defaultManager createFileAtPath:empty contents:[NSData data] attributes:nil];
+            }
+            source = empty;
+        }
+        NSString *unit = nil, *writeError = nil;
+        if (!wq_write_from_file_with_backup(live, source, &unit, &writeError)) {
+            ok = wq_sqlite_fail(error, WQLocalizedFormat(@"%@ could not be reset: %@", live.lastPathComponent, writeError ?: @"?"));
+            break;
+        }
+        if (unit) [units addObject:unit];
+        wq_log(@"restore %@: %@ %@ (newer data kept in %@)", original.lastPathComponent, suffix,
+               source == empty ? @"emptied" : @"restored from the backup", unit.lastPathComponent ?: @"?");
+    }
+    if (dir) [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
+    // The caller takes the database out again on a failure: the -wal put
+    // next to it here must not stay behind for another database to read.
+    if (!ok && createdWal && unlink(createdWal.fileSystemRepresentation) != 0)
+        wq_log(@"restore %@: %@ could not be removed again (%s)", original.lastPathComponent, createdWal.lastPathComponent, strerror(errno));
+    return ok;
 }

@@ -9,6 +9,17 @@
 
 #import <Foundation/Foundation.h>
 #import <sqlite3.h>
+
+// A C string from SQLite as an NSString, never nil. Names and error messages
+// can hold bytes that are not UTF-8 (a database can name a table anything);
+// @(text) is nil then, and a nil in a collection literal is a crash, a nil
+// error a success.
+static inline NSString *_Nonnull WQSQLiteString(const char *_Nullable text)
+{
+    if (!text) return @"?";
+    return [NSString stringWithUTF8String:text]
+        ?: [[NSString alloc] initWithCString:text encoding:NSISOLatin1StringEncoding] ?: @"?";
+}
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -43,6 +54,32 @@ static inline NSString *_Nullable wq_sqlite_exact_text(const unsigned char *_Nul
     return s;
 }
 
+// A whole number in text (optional sign, ASCII digits) that fits a 64-bit
+// integer exactly. NO for anything else, including values out of range.
+static inline BOOL wq_sqlite_exact_integer(NSString *text, long long *value)
+{
+    const char *c = text.UTF8String;
+    if (!c || !*c) return NO;
+    const char *digits = (*c == '-' || *c == '+') ? c + 1 : c;
+    if (!*digits) return NO;
+    for (const char *p = digits; *p; p++) if (*p < '0' || *p > '9') return NO;
+    errno = 0;
+    char *end = NULL;
+    long long parsed = strtoll(c, &end, 10);
+    if (errno == ERANGE || !end || *end) return NO;
+    if (value) *value = parsed;
+    return YES;
+}
+
+// A REAL as text that reads back to the same double (review DR-29): 15
+// digits when they round-trip (0.1 stays "0.1"), else the 17 that always do.
+static inline NSString *wq_sqlite_real_text(double value)
+{
+    NSString *text = [NSString stringWithFormat:@"%.15g", value];
+    if (strtod(text.UTF8String, NULL) == value) return text;
+    return [NSString stringWithFormat:@"%.17g", value];
+}
+
 // A column value as display text; `full` shows long text and blobs in more
 // detail. *kind gets the SQLite type, or WQSQLiteTextRaw (see above).
 static inline NSString *wq_sqlite_value(sqlite3_stmt *stmt, int column, BOOL full, int *_Nullable kind)
@@ -52,7 +89,7 @@ static inline NSString *wq_sqlite_value(sqlite3_stmt *stmt, int column, BOOL ful
     switch (type) {
         case SQLITE_NULL: return WQLocalized(@"NULL");
         case SQLITE_INTEGER: return [NSString stringWithFormat:@"%lld", sqlite3_column_int64(stmt, column)];
-        case SQLITE_FLOAT: return [NSString stringWithFormat:@"%.15g", sqlite3_column_double(stmt, column)];
+        case SQLITE_FLOAT: return wq_sqlite_real_text(sqlite3_column_double(stmt, column));
         case SQLITE_BLOB: {
             const uint8_t *bytes = sqlite3_column_blob(stmt, column);
             int length = sqlite3_column_bytes(stmt, column);
@@ -180,7 +217,7 @@ static inline BOOL wq_sqlite_export_csv(sqlite3 *db, NSString *sql, NSString *pa
     }
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db, sql.UTF8String, -1, &stmt, NULL) != SQLITE_OK) {
-        failure = @(sqlite3_errmsg(db));
+        failure = WQSQLiteString(sqlite3_errmsg(db));
     } else if (!stmt) {
         failure = WQLocalized(@"Nothing to run.");
     } else if (!sqlite3_stmt_readonly(stmt)) {
@@ -208,7 +245,7 @@ static inline BOOL wq_sqlite_export_csv(sqlite3 *db, NSString *sql, NSString *pa
                     failure = WQLocalized(@"Cancelled");
             }
         }
-        if (!failure && rc != SQLITE_DONE) failure = @(sqlite3_errmsg(db));
+        if (!failure && rc != SQLITE_DONE) failure = WQSQLiteString(sqlite3_errmsg(db));
         if (!failure && !wq_sqlite_csv_flush(fd, buffer))
             failure = [WQLocalized(@"write failed") stringByAppendingFormat:@" (%s)", strerror(errno)];
     }

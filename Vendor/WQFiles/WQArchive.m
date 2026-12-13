@@ -463,9 +463,9 @@ static BOOL wq_zip_read_directory(int fd, uint64_t fileSize, WQZipItem **itemsOu
         }
         it.name = wq_zip_decode_name(p + 46, nameLen, it.flags);
         if (!it.name) { ok = NO; break; }
+        // The assignment retains the name (a strong field under ARC);
+        // wq_zip_free_items lets go of it.
         items[n] = it;
-        // Keep the name alive inside the C array.
-        CFBridgingRetain(it.name);
         n++;
         pos += 46 + nameLen + extraLen + commentLen;
     }
@@ -474,7 +474,7 @@ static BOOL wq_zip_read_directory(int fd, uint64_t fileSize, WQZipItem **itemsOu
     if (ok && pos != cdSize) ok = NO;
     free(cd);
     if (!ok) {
-        for (NSUInteger i = 0; i < n; i++) CFBridgingRelease((__bridge CFTypeRef)items[i].name);
+        for (NSUInteger i = 0; i < n; i++) items[i].name = nil;
         free(items);
         *error = WQLocalized(@"The ZIP file is damaged (bad entry)");
         return NO;
@@ -486,8 +486,16 @@ static BOOL wq_zip_read_directory(int fd, uint64_t fileSize, WQZipItem **itemsOu
 
 static void wq_zip_free_items(WQZipItem *items, NSUInteger n)
 {
-    for (NSUInteger i = 0; i < n; i++) CFBridgingRelease((__bridge CFTypeRef)items[i].name);
+    for (NSUInteger i = 0; i < n; i++) items[i].name = nil;
     free(items);
+}
+
+// The permission bits a ZIP entry may carry over: no setuid, setgid or
+// sticky bit, and the owner always keeps read and write (and search for a
+// folder) so the extracted copy can still be opened, changed and deleted.
+static inline mode_t WQZipSafeMode(mode_t mode, BOOL dir)
+{
+    return (mode & 0777) | (dir ? 0700 : 0600);
 }
 
 static BOOL wq_zip_extract_entry(int fd, uint64_t fileSize, const WQZipItem *it, int out,
@@ -595,6 +603,8 @@ BOOL wq_zip_extract(NSString *zipPath, NSString *outDir, WQArchiveIO *io, unsign
     NSUInteger files = 0, skipped = 0;
     unsigned long long written = 0;
     NSFileManager *fm = NSFileManager.defaultManager;
+    // Folder modes from Unix-made entries, applied once their children exist.
+    NSMutableDictionary<NSString *, NSNumber *> *dirModes = [NSMutableDictionary new];
     for (NSUInteger i = 0; i < count && ok; i++) {
         WQZipItem *it = &items[i];
         NSString *rel = safeNames[i];
@@ -603,11 +613,16 @@ BOOL wq_zip_extract(NSString *zipPath, NSString *outDir, WQArchiveIO *io, unsign
         mode_t mode = unixMade ? (mode_t)(it->external >> 16) : 0;
         if (unixMade && S_ISLNK(mode)) { skipped++; continue; }
         BOOL isDir = [it->name hasSuffix:@"/"] || [it->name hasSuffix:@"\\"] || (unixMade && S_ISDIR(mode)) || (it->external & 0x10);
+        // A container metadata file can't be created under its own name on
+        // iOS (issue #72); it is kept under the stand-in name instead.
+        if (!isDir && [rel.lastPathComponent isEqualToString:kWQContainerMetadataName])
+            rel = [rel.stringByDeletingLastPathComponent stringByAppendingPathComponent:kWQContainerMetadataStandIn];
         NSString *target = [outDir stringByAppendingPathComponent:rel];
         if (isDir) {
             if (![fm createDirectoryAtPath:target withIntermediateDirectories:YES attributes:nil error:nil]) {
                 ok = NO; error = WQLocalizedFormat(@"Can't create the folder %@", rel);
             }
+            if (unixMade && S_ISDIR(mode)) dirModes[target] = @(WQZipSafeMode(mode, YES));
             continue;
         }
         NSString *parent = target.stringByDeletingLastPathComponent;
@@ -629,6 +644,9 @@ BOOL wq_zip_extract(NSString *zipPath, NSString *outDir, WQArchiveIO *io, unsign
                 struct timeval tv[2] = { { when, 0 }, { when, 0 } };
                 futimes(out, tv);
             }
+            if (unixMade && S_ISREG(mode) && fchmod(out, WQZipSafeMode(mode, NO)) != 0) {
+                ok = NO; entryError = @(strerror(errno));
+            }
         }
         if (close(out) != 0 && ok) { ok = NO; entryError = @(strerror(errno)); }
         if (!ok) error = entryError ?: WQLocalized(@"Extraction failed");
@@ -636,6 +654,19 @@ BOOL wq_zip_extract(NSString *zipPath, NSString *outDir, WQArchiveIO *io, unsign
     }
     close(fd);
     wq_zip_free_items(items, count);
+    if (ok) {
+        // Deepest first, so a folder made private doesn't block its children.
+        NSArray<NSString *> *dirs = [dirModes.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+            return [@(b.length) compare:@(a.length)];
+        }];
+        for (NSString *dir in dirs) {
+            struct stat ds;
+            if (lstat(dir.fileSystemRepresentation, &ds) != 0 || !S_ISDIR(ds.st_mode)) continue;
+            if (chmod(dir.fileSystemRepresentation, (mode_t)dirModes[dir].unsignedShortValue) != 0) {
+                ok = NO; error = WQLocalizedFormat(@"Can't create the folder %@", dir.lastPathComponent); break;
+            }
+        }
+    }
     if (filesOut) *filesOut = files;
     if (skippedOut) *skippedOut = skipped;
     if (!ok && errorText) *errorText = error ?: WQLocalized(@"Extraction failed");

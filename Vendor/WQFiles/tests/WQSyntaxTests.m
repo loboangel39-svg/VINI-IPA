@@ -88,6 +88,26 @@ static void TestTokens(void)
     NSString *css = @"body .x { color: #fff; margin: 4px !important; }";
     CHECK(KindAt(css, @"css", @"color") == WQSyntaxKey);
     CHECK(KindAt(css, @"css", @"#fff") == WQSyntaxNumber);
+    CHECK(KindAt(css, @"css", @"body") == WQSyntaxTag);
+    CHECK(KindAt(css, @"css", @".x") == WQSyntaxTag);
+    // A class or id written onto a name keeps its "." or "#".
+    NSString *compound = @"div.foo, li#main, .a.b { color: red; }";
+    CHECK(KindAt(compound, @"css", @"div") == WQSyntaxTag);
+    CHECK(KindAt(compound, @"css", @".foo") == WQSyntaxTag);
+    CHECK(KindAt(compound, @"css", @"#main") == WQSyntaxTag);
+    CHECK(KindAt(compound, @"css", @".b") == WQSyntaxTag);
+    // Long literals and blobs: linear time, and the text after them is still colored.
+    NSMutableString *blob = [NSMutableString new];
+    while (blob.length < 300000) [blob appendString:@"iVBORw0KGgo/AAAANSUhEUgAA+abcDEF0123456789"];
+    CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+    NSString *bigCSS = [NSString stringWithFormat:@"a { background: url(data:image/png;base64,%@); }\nh1 { color: #fff; }", blob];
+    CHECK(KindAt(bigCSS, @"css", @"#fff") == WQSyntaxNumber);
+    CHECK(KindAt(bigCSS, @"css", @"h1") == WQSyntaxTag);
+    NSString *bigJSON = [NSString stringWithFormat:@"{\"blob\": \"%@\", \"n\": true}", blob];
+    CHECK(KindAt(bigJSON, @"json", @"true") == WQSyntaxKeyword);
+    NSString *bigC = [NSString stringWithFormat:@"char *s = \"%@\"; // tail", blob];
+    CHECK(KindAt(bigC, @"c", @"// tail") == WQSyntaxComment);
+    CHECK(CFAbsoluteTimeGetCurrent() - t0 < 5.0);
 
     NSString *yaml = @"name: app # c\nlist:\n  - enabled: true\n";
     CHECK(KindAt(yaml, @"yaml", @"name") == WQSyntaxKey);
@@ -105,11 +125,37 @@ static void TestTokens(void)
     CHECK(-start.timeIntervalSinceNow < 2.0);
 }
 
+// Input that the line-start rules used to handle in quadratic time: 20,000
+// blank lines took 54 s as "ini". And a search with no match must still be
+// possible to cancel.
+static void TestBlankLinesAndCancel(void)
+{
+    NSString *blank = [@"" stringByPaddingToLength:20000 withString:@"\n" startingAtIndex:0];
+    for (NSString *language in @[@"ini", @"yaml", @"c", @"python"]) {
+        NSDate *start = NSDate.date;
+        CHECK(wq_syntax_tokens(blank, language, nil) != nil);
+        CHECK(-start.timeIntervalSinceNow < 2.0);
+    }
+    // A comment after blank lines is still found.
+    NSData *tokens = wq_syntax_tokens(@"\n\n  # note\nkey = 1\n", @"ini", nil);
+    CHECK(tokens.length >= sizeof(WQSyntaxToken));
+    // Unclosed brackets make one rule rescan the line; cancelling stops it
+    // although nothing matches.
+    NSString *brackets = [@"" stringByPaddingToLength:200000 withString:@"[" startingAtIndex:0];
+    __block NSUInteger asked = 0;
+    NSDate *start = NSDate.date;
+    NSData *cancelled = wq_syntax_tokens(brackets, @"lua", ^BOOL { asked++; return -start.timeIntervalSinceNow > 0.3; });
+    CHECK(cancelled == nil || -start.timeIntervalSinceNow < 3.0);
+    CHECK(-start.timeIntervalSinceNow < 3.0);
+    CHECK(asked > 0);
+}
+
 int main(void)
 {
     @autoreleasepool {
         TestLanguages();
         TestTokens();
+        TestBlankLinesAndCancel();
         if (failures) { fprintf(stderr, "%d syntax check(s) failed\n", failures); return 1; }
         puts("All syntax highlighting tests passed.");
     }

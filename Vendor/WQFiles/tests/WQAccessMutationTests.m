@@ -97,6 +97,14 @@ int main(void)
             check(wq_backup_unit_deletable(fileBackupStamp), @"file backup stamp is a deletable unit");
             check(!wq_backup_unit_deletable(wq_test_backup_root), @"file backup root is not a unit");
             check(!wq_backup_unit_deletable([fileBackupStamp stringByAppendingPathComponent:@"sentinel"]), @"file backup contents are not units");
+            NSString *fakeUnit = [wq_test_backup_root stringByAppendingPathComponent:@"2026-11-09 22.11.00"];
+            put(fakeUnit, @"not a folder");
+            check(!wq_backup_unit_deletable(fakeUnit) && !wq_delete_backup(fakeUnit, &error) && [fm fileExistsAtPath:fakeUnit],
+                  @"a regular file with a unit name is not a unit (DR-07)");
+            NSString *linkUnit = [wq_test_backup_root stringByAppendingPathComponent:@"2026-11-09 22.12.00"];
+            check(symlink(fileBackupStamp.fileSystemRepresentation, linkUnit.fileSystemRepresentation) == 0, @"create link unit fixture");
+            check(!wq_backup_unit_deletable(linkUnit), @"a link with a unit name is not a unit (DR-07)");
+            unlink(linkUnit.fileSystemRepresentation); unlink(fakeUnit.fileSystemRepresentation);
             check(wq_delete_backup(fileBackupStamp, &error) && ![fm fileExistsAtPath:fileBackupStamp], @"explicit file backup deletion succeeds");
             NSString *backupBundle = [wq_test_app_backup_root stringByAppendingPathComponent:@"com.example.app"];
             NSString *backupDate = [backupBundle stringByAppendingPathComponent:@"2026-11-09 22.00.00"];
@@ -296,12 +304,182 @@ int main(void)
             check(wq_delete(dirLink, &error) && [fm fileExistsAtPath:targetDir] && [fm fileExistsAtPath:targetFile],
                   @"deleting a directory symlink removes only the link");
 
+            // SQLite sets: an app with the database open locks x and x-shm, not x-wal.
+            check([wq_sqlite_family_base(@"a.sqlite-wal") isEqual:@"a.sqlite"] && [wq_sqlite_family_base(@"a.sqlite-shm") isEqual:@"a.sqlite"] &&
+                  [wq_sqlite_family_base(@"a.db-journal") isEqual:@"a.db"] && [wq_sqlite_family_base(@"a.sqlite") isEqual:@"a.sqlite"] &&
+                  [wq_sqlite_family_base(@"-wal") isEqual:@"-wal"], @"SQLite set base names");
+            check([wq_sqlite_family_order(@[@"/d/a.sqlite-wal", @"/d/b.txt", @"/d/a.sqlite", @"/d/a.sqlite-shm"])
+                   isEqual:@[@1, @2, @0, @3]], @"databases are ordered before their -wal/-shm");
+            NSString *liveDir = [base stringByAppendingPathComponent:@"live-db"];
+            check([fm createDirectoryAtPath:liveDir withIntermediateDirectories:NO attributes:nil error:nil], @"create SQLite set folder");
+            NSString *db = [liveDir stringByAppendingPathComponent:@"analytics.sqlite"];
+            NSString *wal = [db stringByAppendingString:@"-wal"], *shm = [db stringByAppendingString:@"-shm"];
+            put(db, @"db"); put(wal, @"wal"); put(shm, @"shm");
+            NSString *unrelated = [liveDir stringByAppendingPathComponent:@"other.sqlite-wal"];
+            put(unrelated, @"other");
+            check(wq_sqlite_family_locked_member(wal) == nil && wq_sqlite_family_refusal(db) == nil, @"idle SQLite set is not in use");
+            int app = open(db.fileSystemRepresentation, O_RDWR);
+            check(app >= 0 && flock(app, LOCK_EX | LOCK_NB) == 0, @"another process holds the database lock");
+            check([wq_sqlite_family_locked_member(wal) isEqual:@"analytics.sqlite"], @"the locked member of the set is named");
+            error = nil;
+            check(!wq_delete(db, &error) && has(db, @"db") &&
+                  [error isEqual:WQLocalized(@"Another app is using this file and has locked it. Quit that app and try again.")],
+                  @"a locked database is refused with a readable reason, not errno 35");
+            error = nil;
+            check(!wq_delete(wal, &error) && has(wal, @"wal") && [error containsString:@"analytics.sqlite"] && ![error containsString:@"errno"],
+                  @"the unlocked -wal of a database in use is not deleted");
+            NSString *replacement = [base stringByAppendingPathComponent:@"replacement-wal"];
+            put(replacement, @"new wal");
+            check(!wq_write_from_file(wal, replacement, &error) && has(wal, @"wal"), @"the -wal of a database in use is not replaced");
+            check(!wq_create_file_from([db stringByAppendingString:@"-journal"], replacement, &error) &&
+                  ![fm fileExistsAtPath:[db stringByAppendingString:@"-journal"]], @"no -journal is created next to a database in use");
+            error = nil;
+            check(!wq_rename(db, @"renamed.sqlite", &error) && has(db, @"db") && error.length,
+                  @"a database in use is not renamed away from its -wal");
+            NSString *elsewhere = [base stringByAppendingPathComponent:@"live-db-elsewhere"];
+            check([fm createDirectoryAtPath:elsewhere withIntermediateDirectories:NO attributes:nil error:nil], @"create move target");
+            error = nil;
+            check(!wq_move(wal, elsewhere, &error) && has(wal, @"wal") && [error containsString:@"analytics.sqlite"],
+                  @"the -wal of a database in use is not moved away");
+            check(wq_delete(unrelated, &error) && ![fm fileExistsAtPath:unrelated], @"other sets in the same folder are unaffected");
+            check(!wq_delete_tree(liveDir, nil, nil, NULL, NULL, &error) && has(db, @"db") && has(wal, @"wal") && has(shm, @"shm"),
+                  @"a folder delete stops before any file of a database in use");
+            close(app);
+            check(wq_sqlite_family_locked_member(wal) == nil, @"the set is free once the app lets go");
+            // Idle, but its -wal still holds rows: neither file moves alone.
+            error = nil;
+            check(!wq_rename(db, @"renamed.sqlite", &error) && has(db, @"db") && [error containsString:@"analytics.sqlite-wal"],
+                  @"an idle database is not renamed away from a nonempty -wal");
+            error = nil;
+            check(!wq_move(wal, elsewhere, &error) && has(wal, @"wal"), @"a nonempty -wal is not moved away from its database");
+            check(wq_sqlite_family_pending_refusal(shm) == nil, @"-shm holds no rows and isn't held back");
+            NSString *walCopy = [base stringByAppendingPathComponent:@"wal-copy"];
+            [fm copyItemAtPath:wal toPath:walCopy error:nil];
+            truncate(wal.fileSystemRepresentation, 0);
+            NSString *renamedDb = [liveDir stringByAppendingPathComponent:@"renamed.sqlite"];
+            check(wq_rename(db, @"renamed.sqlite", &error) && has(renamedDb, @"db"), @"with an empty -wal the database renames");
+            check(wq_rename(renamedDb, @"analytics.sqlite", &error) && has(db, @"db"), @"... and back");
+            [fm removeItemAtPath:wal error:nil];
+            [fm moveItemAtPath:walCopy toPath:wal error:nil];
+            check(wq_delete(wal, &error) && wq_delete(db, &error) && ![fm fileExistsAtPath:wal] && ![fm fileExistsAtPath:db],
+                  @"an idle SQLite set is deleted normally");
+            NSString *setDb = [liveDir stringByAppendingPathComponent:@"set.sqlite"];
+            NSString *setWal = [setDb stringByAppendingString:@"-wal"];
+            put(setDb, @"set db"); put(setWal, @"set wal");
+            error = nil;
+            // Selected together or not, a database with rows in its -wal does
+            // not move: file by file, a name collision on the -wal left the
+            // database at the destination without those rows.
+            NSString *plain = [liveDir stringByAppendingPathComponent:@"plain.txt"];
+            put(plain, @"plain");
+            NSString *firstFailure = nil;
+            NSUInteger notMoved = wq_move_batch(@[setWal, plain, setDb], nil, elsewhere, &firstFailure);
+            check(notMoved == 2 && [firstFailure hasPrefix:@"set.sqlite: "], @"a database with rows in its -wal is refused in a batch as well");
+            check(has(setDb, @"set db") && has(setWal, @"set wal") &&
+                  ![fm fileExistsAtPath:[elsewhere stringByAppendingPathComponent:@"set.sqlite"]] &&
+                  ![fm fileExistsAtPath:[elsewhere stringByAppendingPathComponent:@"set.sqlite-wal"]],
+                  @"... and both of its files stay where they were");
+            check(has([elsewhere stringByAppendingPathComponent:@"plain.txt"], @"plain"), @"... while an unrelated file in the same batch moves");
+            // With nothing pending the database moves; a name that is taken
+            // for its -wal then leaves only an empty -wal behind.
+            truncate(setWal.fileSystemRepresentation, 0);
+            NSString *takenWal = [elsewhere stringByAppendingPathComponent:@"set.sqlite-wal"];
+            put(takenWal, @"someone else's wal");
+            notMoved = wq_move_batch(@[setDb, setWal], nil, elsewhere, &firstFailure);
+            check(notMoved == 1 && has([elsewhere stringByAppendingPathComponent:@"set.sqlite"], @"set db") &&
+                  has(takenWal, @"someone else's wal") && [fm fileExistsAtPath:setWal],
+                  @"a taken -wal name is not replaced and loses no rows: the one left behind is empty");
+            [fm removeItemAtPath:takenWal error:nil];
+            [fm removeItemAtPath:setWal error:nil];
+
             check(wq_enumerate([base stringByAppendingPathComponent:@"absent"], 1, nil, nil) == nil, @"missing enumeration base is failure, not empty success");
             wq_test_volume_limit = 0;
             check(wq_enumerate(base, 0, nil, nil) == nil, @"unavailable inode probe is failure, not silent fixed-range success");
             check(wq_enumerate(base, 1, nil, nil) != nil, @"explicit small bound still supports successful empty enumeration");
             check(wq_enumerate(base, INT64_MAX, nil, nil) == nil, @"overflowing scan bound is rejected before work dispatch");
             wq_test_volume_limit = -1;
+
+            // Permissions: rwx bits only, on the selected file or folder.
+            NSString *modeFile = [base stringByAppendingPathComponent:@"mode-file"];
+            put(modeFile, @"mode");
+            check(chmod(modeFile.fileSystemRepresentation, 0600) == 0, @"prepare mode fixture");
+            struct stat modeStat;
+            NSDictionary *modeIdentity = wq_item_identity(modeFile);
+            check(wq_chmod_expecting(modeFile, 0644, modeIdentity, &error) &&
+                  lstat(modeFile.fileSystemRepresentation, &modeStat) == 0 && (modeStat.st_mode & 07777) == 0644,
+                  @"chmod sets the requested bits");
+            check(has(modeFile, @"mode"), @"chmod leaves the contents alone");
+            check(!wq_chmod_expecting(modeFile, 01644, nil, &error) && !wq_chmod_expecting(modeFile, 04755, nil, &error) &&
+                  lstat(modeFile.fileSystemRepresentation, &modeStat) == 0 && (modeStat.st_mode & 07777) == 0644,
+                  @"chmod refuses setuid/sticky requests");
+            NSString *modeDir = [base stringByAppendingPathComponent:@"mode-dir"];
+            check([fm createDirectoryAtPath:modeDir withIntermediateDirectories:NO attributes:nil error:nil], @"create mode folder");
+            check(wq_chmod_expecting(modeDir, 0750, wq_item_identity(modeDir), &error) &&
+                  lstat(modeDir.fileSystemRepresentation, &modeStat) == 0 && (modeStat.st_mode & 0777) == 0750,
+                  @"chmod works on folders");
+            check(chmod(modeDir.fileSystemRepresentation, 0755) == 0, @"reset mode folder");
+            // A different file at the selected path is not touched.
+            check([fm removeItemAtPath:modeFile error:nil], @"remove selected mode file");
+            put(modeFile, @"other");
+            check(chmod(modeFile.fileSystemRepresentation, 0600) == 0, @"prepare replacement mode file");
+            error = nil;
+            check(!wq_chmod_expecting(modeFile, 0666, modeIdentity, &error) && error.length &&
+                  lstat(modeFile.fileSystemRepresentation, &modeStat) == 0 && (modeStat.st_mode & 0777) == 0600,
+                  @"chmod refuses a replaced item");
+            NSString *modeLink = [base stringByAppendingPathComponent:@"mode-link"];
+            check(symlink(modeFile.fileSystemRepresentation, modeLink.fileSystemRepresentation) == 0, @"create mode link");
+            check(!wq_chmod_expecting(modeLink, 0666, nil, &error) &&
+                  lstat(modeFile.fileSystemRepresentation, &modeStat) == 0 && (modeStat.st_mode & 0777) == 0600,
+                  @"chmod refuses links and never changes their target");
+            NSString *storedBackup = backups().firstObject;
+            if (storedBackup) {
+                check(lstat(storedBackup.fileSystemRepresentation, &modeStat) == 0, @"inspect backup storage file");
+                mode_t storedMode = modeStat.st_mode & 0777;
+                check(!wq_chmod_expecting(storedBackup, 0777, nil, &error) &&
+                      lstat(storedBackup.fileSystemRepresentation, &modeStat) == 0 && (modeStat.st_mode & 0777) == storedMode,
+                      @"chmod refuses backup storage");
+            }
+
+            // Wi-Fi Sharing's Replace Existing Files.
+            NSString *replaceDir = [base stringByAppendingPathComponent:@"replace"];
+            check([fm createDirectoryAtPath:replaceDir withIntermediateDirectories:NO attributes:nil error:nil], @"create replace fixture");
+            NSString *upload = [base stringByAppendingPathComponent:@"upload-bytes"];
+            put(upload, @"uploaded");
+            NSString *target = [replaceDir stringByAppendingPathComponent:@"notes.txt"];
+            put(target, @"original");
+            struct stat beforeReplace, afterReplace;
+            check(lstat(target.fileSystemRepresentation, &beforeReplace) == 0, @"inspect replace target");
+            NSUInteger backupsBefore = backups().count;
+            BOOL replaceable = NO;
+            error = nil;
+            check(wq_replace_file_from(target, upload, &replaceable, &error) && replaceable && has(target, @"uploaded") &&
+                  lstat(target.fileSystemRepresentation, &afterReplace) == 0 && afterReplace.st_ino == beforeReplace.st_ino,
+                  @"replace overwrites the regular file in place");
+            BOOL keptOld = NO;
+            for (NSString *backup in backups()) keptOld = keptOld || has(backup, @"original");
+            check(backups().count == backupsBefore + 1 && keptOld, @"replace keeps the old contents in File Backups");
+            check(has(upload, @"uploaded"), @"replace leaves the upload's own bytes alone");
+
+            NSString *absent = [replaceDir stringByAppendingPathComponent:@"new.txt"];
+            check(!wq_replace_file_from(absent, upload, &replaceable, &error) && !replaceable &&
+                  ![fm fileExistsAtPath:absent], @"replace with nothing there leaves the name to the caller");
+            NSString *folder = [replaceDir stringByAppendingPathComponent:@"folder"];
+            check([fm createDirectoryAtPath:folder withIntermediateDirectories:NO attributes:nil error:nil], @"create replace folder");
+            put([folder stringByAppendingPathComponent:@"inside"], @"inside");
+            check(!wq_replace_file_from(folder, upload, &replaceable, &error) && !replaceable &&
+                  has([folder stringByAppendingPathComponent:@"inside"], @"inside"), @"replace never touches a folder");
+            NSString *outside = [base stringByAppendingPathComponent:@"outside-target"];
+            put(outside, @"outside");
+            NSString *replaceLink = [replaceDir stringByAppendingPathComponent:@"link.txt"];
+            check(symlink(outside.fileSystemRepresentation, replaceLink.fileSystemRepresentation) == 0, @"create replace link");
+            check(!wq_replace_file_from(replaceLink, upload, &replaceable, &error) && !replaceable && has(outside, @"outside"),
+                  @"replace never writes through a link");
+            NSString *database = [replaceDir stringByAppendingPathComponent:@"data.sqlite"];
+            put(database, @"db");
+            put([database stringByAppendingString:@"-wal"], @"pending rows");
+            error = nil;
+            check(!wq_replace_file_from(database, upload, &replaceable, &error) && replaceable && error.length &&
+                  has(database, @"db"), @"replace refuses a database with pending -wal changes");
         } @finally {
             wq_test_mutation_hook = nil;
             wq_test_stream_hook = nil;

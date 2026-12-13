@@ -177,7 +177,13 @@ static inline BOOL WQCacheSwapRecover(int library)
             ssize_t n = S_ISLNK(current.st_mode) ? readlinkat(library, "Caches", link, sizeof(link) - 1) : -1;
             if (n < 0) { errno = EEXIST; return NO; }
             link[n] = 0;
-            if (![record[@"Target"] isEqualToString:[NSString stringWithUTF8String:link]]) { errno = EEXIST; return NO; }
+            // The link was created from the target's file-system form, which
+            // decomposes characters (é, ü, Hangul): compare in that form, or a
+            // precomposed target never matches and the swap stays stuck.
+            NSString *recorded = record[@"Target"];
+            BOOL ours = [recorded isEqualToString:[NSString stringWithUTF8String:link] ?: @""] ||
+                (recorded.length && strcmp(link, recorded.fileSystemRepresentation) == 0);
+            if (!ours) { errno = EEXIST; return NO; }
             if (unlinkat(library, "Caches", 0) != 0) return NO;
         }
         if (renameatx_np(library, WQCacheSaved, library, "Caches", RENAME_EXCL) != 0) return NO;
@@ -308,6 +314,53 @@ static inline BOOL WQCacheSwapBegin(int library, NSString *target)
     return symlinkat(target.fileSystemRepresentation, library, "Caches") == 0;
 }
 
+// The newest version named by the AltStore source (source.json): the first
+// app's newest entry, "versions"[0]."version" (the format the source is
+// published in), or its own "version" where a source has that instead. A
+// short string; nil for anything else.
+static inline NSString *WQUpdateVersionInSource(NSData *data)
+{
+    if (!data.length) return nil;
+    id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    id apps = [json isKindOfClass:NSDictionary.class] ? json[@"apps"] : nil;
+    id app = [apps isKindOfClass:NSArray.class] && [apps count] ? [apps firstObject] : nil;
+    if (![app isKindOfClass:NSDictionary.class]) return nil;
+    id versions = app[@"versions"];
+    id newest = [versions isKindOfClass:NSArray.class] && [versions count] ? [versions firstObject] : nil;
+    id version = [newest isKindOfClass:NSDictionary.class] ? newest[@"version"] : nil;
+    if (![version isKindOfClass:NSString.class]) version = app[@"version"];
+    if (![version isKindOfClass:NSString.class] || ![version length] || [version length] > 20) return nil;
+    return version;
+}
+
+// "0.9.20" is newer than "0.9.9": the parts compare as numbers.
+static inline BOOL WQVersionIsNewer(NSString *candidate, NSString *mine)
+{
+    return candidate.length && [candidate compare:mine options:NSNumericSearch] == NSOrderedDescending;
+}
+
+// Importing with "Keep Both": the name a -wal/-shm/-journal file must take
+// when its database (same import, set `base`) was imported as `movedName`
+// instead ("db.sqlite" -> "db 2.sqlite" gives "db 2.sqlite-wal"). nil when
+// `name` is the database itself or the database kept its name: then `name`
+// is used as it is.
+static inline NSString *WQSQLiteCompanionNameForMoved(NSString *name, NSString *base, NSString *movedName)
+{
+    if (!movedName.length || !base.length || name.length <= base.length) return nil;
+    if ([[name substringToIndex:base.length] caseInsensitiveCompare:base] != NSOrderedSame) return nil;
+    return [movedName stringByAppendingString:[name substringFromIndex:base.length]];
+}
+
+// Up to `samples` indexes spread over `count` items, each once, in order
+// (2 of 2 gives 0 and 1; 3 of 10 gives 0, 3 and 6).
+static inline NSArray<NSNumber *> *WQSpreadSampleIndexes(NSUInteger count, NSUInteger samples)
+{
+    NSUInteger n = MIN(count, samples);
+    NSMutableArray<NSNumber *> *indexes = [NSMutableArray arrayWithCapacity:n];
+    for (NSUInteger i = 0; i < n; i++) [indexes addObject:@(i * count / n)];
+    return indexes;
+}
+
 static inline BOOL WQAbsolutePathGrammar(NSString *path)
 {
     if (![path hasPrefix:@"/"] || path.length < 2 || [path rangeOfString:@"\0"].location != NSNotFound) return NO;
@@ -420,4 +473,106 @@ static inline NSComparisonResult WQBackupStampCompare(NSString *a, NSString *b)
     }
     return NSOrderedSame;
 }
+// iOS 27.2 replaced the container's identifier attribute with
+// "com.apple.containermanager.identity", text lines such as
+// "v: 01", "schema: 002", "uuid: …", "identifier: group.com.apple.newsd".
+// Returns the identifier, or nil when the text has none or several.
+static inline NSString *WQIdentityAttributeIdentifier(NSData *value)
+{
+    if (value.length == 0 || value.length > 4096) return nil;
+    NSString *text = [[NSString alloc] initWithData:value encoding:NSUTF8StringEncoding];
+    if (!text) return nil;
+    NSString *found = nil;
+    for (NSString *raw in [text componentsSeparatedByString:@"\n"]) {
+        NSString *line = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (![line hasPrefix:@"identifier:"]) continue;
+        NSString *ident = [[line substringFromIndex:11] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (!ident.length || [ident rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound) return nil;
+        if (found) return nil;
+        found = ident;
+    }
+    return found;
+}
+// The App Group folder the container manager hands out tokens for. Inside
+// LiveContainer, NSFileManager returns a stand-in under LiveContainer's own
+// group (<real group>/LiveContainer/Data/AppGroup/<id>); the token is for the
+// real group's Library/Caches, so swapping the stand-in never works (#65).
+static inline NSString *WQGroupRootForPath(NSString *path)
+{
+    if (!path.length) return nil;
+    NSRange lc = [path rangeOfString:@"/LiveContainer/Data/AppGroup/"];
+    if (lc.location == NSNotFound) return path;
+    NSString *real = [path substringToIndex:lc.location];
+    // Only a container directly under Shared/AppGroup qualifies.
+    NSString *parent = WQCanonicalVarPath(real.stringByDeletingLastPathComponent);
+    if (![parent isEqualToString:@"/private/var/mobile/Containers/Shared/AppGroup"]) return path;
+    return real;
+}
+
+// The group container root from the path an App Group token covers:
+// "/private/var/mobile/Containers/Shared/AppGroup/<one name>/Library/Caches"
+// gives ".../AppGroup/<one name>"; anything else gives nil.
+static inline NSString *WQGroupRootFromTokenPath(NSString *path)
+{
+    if (!path.length) return nil;
+    NSString *p = WQCanonicalVarPath(path);
+    if (![p hasSuffix:@"/Library/Caches"]) return nil;
+    NSString *root = [p substringToIndex:p.length - @"/Library/Caches".length];
+    if (![root.stringByDeletingLastPathComponent isEqualToString:@"/private/var/mobile/Containers/Shared/AppGroup"]) return nil;
+    NSString *name = root.lastPathComponent;
+    if (!name.length || [name isEqualToString:@"."] || [name isEqualToString:@".."]) return nil;
+    return root;
+}
+
+// The bundle ID the Siri Shortcuts service (siriactionsd) identifies a
+// client by: -[VCAccessSpecifier bundleIdentifierFromTask] (iOS 17.3.1 and
+// 27.2) takes the part after the team ID of the application-identifier
+// entitlement ("TEAMID.bundle.id"), or the code-signing identifier when
+// there is none. allowConnection then refuses any client without an
+// LSBundleRecord under that ID (XPC interrupted, then 4097). nil when
+// neither is there.
+static inline NSString *WQSiriClientBundleID(NSString *applicationIdentifier, NSString *signingIdentifier)
+{
+    if (applicationIdentifier.length) {
+        NSRange dot = [applicationIdentifier rangeOfString:@"."];
+        if (dot.location == NSNotFound) return applicationIdentifier;
+        NSString *bundle = [applicationIdentifier substringFromIndex:NSMaxRange(dot)];
+        return bundle.length ? bundle : nil;
+    }
+    return signingIdentifier.length ? signingIdentifier : nil;
+}
+
+// Signulous signs every app under an App ID of its own, "app.<word><digits>.
+// <word><digits>" (seen: app.black2545.jasper7513, issue #95), and keeps the
+// app's own bundle ID unless "Match provisioning identifier" is on. Loose on
+// purpose: only used to name that option in a message.
+static inline BOOL WQSiriIDLooksLikeSignulous(NSString *bundleID)
+{
+    if (!bundleID.length) return NO;
+    NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:@"^app\\.[a-z]+[0-9]+\\.[a-z]+[0-9]+$" options:0 error:nil];
+    return [pattern firstMatchInString:bundleID options:0 range:NSMakeRange(0, bundleID.length)] != nil;
+}
+
+// Apple patched worse_query in iOS 27.3 beta 2 (build 24C5049d; beta 1 was
+// 24C5037i and still works). `build` is kern.osversion, e.g. "24C5049d":
+// iOS major - 3 as a number, a letter per minor-release train, then the build
+// (betas 5xxx, releases below 1000). Patched: every later train and iOS, and
+// in the 24C train every build except betas before 24C5049. NO for an
+// unreadable build.
+static inline BOOL WQWorseQueryPatchedBuild(NSString *build)
+{
+    const char *s = build.UTF8String;
+    if (!s) return NO;
+    int major = 0, number = 0, digits = 0;
+    while (*s >= '0' && *s <= '9') { major = major * 10 + (*s++ - '0'); digits++; }
+    if (!digits || *s < 'A' || *s > 'Z') return NO;
+    char train = *s++;
+    digits = 0;
+    while (*s >= '0' && *s <= '9' && digits < 6) { number = number * 10 + (*s++ - '0'); digits++; }
+    if (!digits) return NO;
+    if (major != 24) return major > 24;
+    if (train != 'C') return train > 'C';
+    return !(number >= 5000 && number < 5049);
+}
+
 #endif

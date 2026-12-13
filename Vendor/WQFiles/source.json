@@ -1,7 +1,7 @@
 {
   "name": "Worse Query Files",
   "identifier": "cz.kolbi.wqfiles.source",
-  "subtitle": "File manager for iOS 26 and 27",
+  "subtitle": "File manager for iOS 15 to 27",
   "description": "AltStore / SideStore source for WQ Files by kolbicz.",
   "iconURL": "https://raw.githubusercontent.com/kolbicz/WQFiles/main/icons/AppIcon1024.png",
   "website": "https://github.com/kolbicz/WQFiles",
@@ -14,12 +14,201 @@
       "name": "WQ Files",
       "bundleIdentifier": "cz.kolbi.wqfiles",
       "developerName": "kolbicz",
-      "subtitle": "File manager for iOS 26 and 27 (worse_query)",
-      "localizedDescription": "File browser, app data manager and cache cleaner for iOS 26 and 27, built on the worse_query sandbox technique. No jailbreak and no kernel exploit.\n\n• Browse every app's data container, app groups, extension and daemon containers\n• Plist editor and hex viewer/editor; edits are backed up first\n• Select, move across apps, compress and extract ZIPs; import files and whole folders\n• Syntax highlighting, SQLite viewer and media player\n• Back up, restore and clear app data; AirDrop backups as ZIP\n• Cache cleaner\n\niOS 26 and 27 (tested on 26.7.1, 27.0.1 and 27.2.1; on iOS 26, System Data and System Groups are not available). Needs a signer that keeps the App Group entitlement (AltStore, SideStore or Impactor; not Sideloadly).",
+      "subtitle": "File manager for iOS 15 to 27 (worse_query, hotd0g)",
+      "localizedDescription": "File browser, app data manager and cache cleaner for iOS 15 to 27, built on the worse_query and hotd0g sandbox escapes. No jailbreak and no kernel exploit.\n\n• Browse every app's data container, app groups, extension and daemon containers\n• Plist editor and hex viewer/editor; edits are backed up first\n• Select, move across apps, compress and extract ZIPs; import files and whole folders\n• Syntax highlighting, SQLite viewer and media player\n• Back up, restore and clear app data; AirDrop backups as ZIP\n• Cache cleaner\n• Shortcuts actions for files, cache cleaning and app backups (iOS 16+)\n\niOS 26 and 27 up to 27.3 beta 1 use worse_query, which needs a signer that keeps the App Group entitlement (AltStore, SideStore, Impactor, or Sideloadly with a paid developer account). iOS 15 to 18, iOS 27.3 beta 2 and later, and signatures without an App Group use hotd0g, which needs no special entitlement (a FileProvider carrier on iOS 18 and 27). Shortcuts actions need iOS 16.",
       "iconURL": "https://raw.githubusercontent.com/kolbicz/WQFiles/main/icons/AppIcon1024.png",
       "tintColor": "#1E8FC7",
       "category": "utilities",
       "versions": [
+        {
+          "version": "0.9.63",
+          "buildVersion": "135",
+          "date": "2026-12-12",
+          "size": 3775340,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.63/WQFiles.ipa",
+          "localizedDescription": "Clearer help when the Siri Shortcuts service behind hotd0g stops working (restart, or kill siriactionsd when jailbroken), a selection toolbar with icons, Choose Icon without the keyboard in the way, Favorites at the top, and many fixes to restores, moves, cache cleaning, the editors and Wi-Fi Sharing.",
+          "minOSVersion": "15.0"
+        },
+        {
+          "version": "0.9.62",
+          "buildVersion": "133",
+          "date": "2026-12-12",
+          "size": 3755035,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.62/WQFiles.ipa",
+          "localizedDescription": "iOS 15 support (hotd0g), Crash Logs cleaned from both folders, a restart hint when the Siri Shortcuts service stops answering, and progress shown while apps and container lists load.",
+          "minOSVersion": "15.0"
+        },
+        {
+          "version": "0.9.61",
+          "buildVersion": "132",
+          "date": "2026-12-12",
+          "size": 3725934,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.61/WQFiles.ipa",
+          "localizedDescription": "hotd0g with a development signature (no Siri entitlement needed), hotd0g when the signature has no App Group, Choose Icon from Photos or Files with a Search button, and chosen icons that show at once.",
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "0.9.51",
+          "buildVersion": "125",
+          "date": "2026-12-10",
+          "size": 3678660,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.51/WQFiles.ipa",
+          "localizedDescription": "Choose Icon for sideloaded apps, a Replace Existing Files switch for Wi-Fi Sharing uploads, App Store icons from your language's store, and fixes for SQLite databases, Wi-Fi Sharing and unsaved edits.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.50",
+          "buildVersion": "124",
+          "date": "2026-12-07",
+          "size": 3618141,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.50/WQFiles.ipa",
+          "localizedDescription": "Folder sizes are back where 0.9.40 showed \"size unavailable\", 30 new languages, a separate switch for Shortcuts that read files (shortcuts that list folders or get files need it turned on), and restores that go through when you chose Restore Anyway.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.40",
+          "buildVersion": "122",
+          "date": "2026-12-04",
+          "size": 2411848,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.40/WQFiles.ipa",
+          "localizedDescription": "See what a restore would change before you run it, restores that ask instead of failing when the app keeps writing, App Group backups that move between devices, three more Shortcuts actions, a crash report in the Log, and faster size measuring.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.32",
+          "buildVersion": "117",
+          "date": "2026-11-30",
+          "size": 2368670,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.32/WQFiles.ipa",
+          "localizedDescription": "Back up an app's App Groups (where WhatsApp and others keep most of their data), release notes in the app, file actions that work while searching, and the picked language now applies inside LiveContainer.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.31",
+          "buildVersion": "116",
+          "date": "2026-11-28",
+          "size": 2291693,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.31/WQFiles.ipa",
+          "localizedDescription": "Change a file's or folder's permissions in Get Info, Import as Backup of Apps Manager backups works on iOS 27.2.1, and \"Backup was edited\" names the files that changed.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.30",
+          "buildVersion": "115",
+          "date": "2026-11-26",
+          "size": 2268148,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.30/WQFiles.ipa",
+          "localizedDescription": "Shortcuts actions for files and apps (list, get, save, copy, move, rename, delete, clean caches, back up), a working update check, and many fixes from a full code review: safer restores and imports, fewer hangs, faster lists.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.20",
+          "buildVersion": "114",
+          "date": "2026-11-21",
+          "size": 2199929,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.20/WQFiles.ipa",
+          "localizedDescription": "Imports Apps Manager backups (.adbk), says when another app is using a file instead of showing errno 35, and keeps an app's database and its -wal/-shm files together.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.19",
+          "buildVersion": "113",
+          "date": "2026-11-20",
+          "size": 2182170,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.19/WQFiles.ipa",
+          "localizedDescription": "Optional App Store icons for other apps (Settings → App Store Icons), fixes apps with one-word bundle ids (like Pinterest) and the empty gap above the Apps list on iOS 27, and keeps the Backups tab working on iOS 27 beta 5.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.18",
+          "buildVersion": "106",
+          "date": "2026-11-17",
+          "size": 2171189,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.18/WQFiles.ipa",
+          "localizedDescription": "Custom inspectors (read-only JavaScript, install from a .zip), your own folders and files in the Cache Cleaner, and Japanese.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.17",
+          "buildVersion": "105",
+          "date": "2026-11-17",
+          "size": 2089006,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.17/WQFiles.ipa",
+          "localizedDescription": "Fixes LiveContainer setups where every folder was refused, SQLite restore with -wal files, lossless SQLite and plist edits, and backups listed newest first.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.16",
+          "buildVersion": "101",
+          "date": "2026-11-16",
+          "size": 2078252,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.16/WQFiles.ipa",
+          "localizedDescription": "Works inside LiveContainer again. Cache Cleaner: Clean is ready after a scan, plus Invert Selection. Wi-Fi uploads stop with sharing.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.15",
+          "buildVersion": "100",
+          "date": "2026-11-16",
+          "size": 2076710,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.15/WQFiles.ipa",
+          "localizedDescription": "Recognizes iOS 27.3 beta 2+, where Apple patched worse_query. The access cache repairs itself when another app in the App Group broke it.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.14",
+          "buildVersion": "99",
+          "date": "2026-11-16",
+          "size": 2071017,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.14/WQFiles.ipa",
+          "localizedDescription": "Show Folder Sizes, empty folder hints, Colored Cards with a pickable color, themed tiles; WQ Files is back in the Files app; fixes wrong app names on iOS 26.5 and the Crash Logs note.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.13",
+          "buildVersion": "96",
+          "date": "2026-11-16",
+          "size": 2053060,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.13/WQFiles.ipa",
+          "localizedDescription": "Apps and Cache Cleaner scans are fast again (more than twice as fast as 0.9.11 and 0.9.12).",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.12",
+          "buildVersion": "94",
+          "date": "2026-11-16",
+          "size": 2053202,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.12/WQFiles.ipa",
+          "localizedDescription": "Wi-Fi Sharing: browse, download and upload files from any browser on the same Wi-Fi. Themes with importable .wqtheme files, Recent folders and files, progress bars, and a fix for a frozen screen.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.11",
+          "buildVersion": "92",
+          "date": "2026-11-15",
+          "size": 1969224,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.11/WQFiles.ipa",
+          "localizedDescription": "Vietnamese translation. Apps and Clean scans keep running across tabs and app restarts, with Pause/Resume and a spinner or clock in the tab bar.",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.10",
+          "buildVersion": "90",
+          "date": "2026-11-15",
+          "size": 1918805,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.10/WQFiles.ipa",
+          "localizedDescription": "Fixes installed apps missing from Apps, App Data and Extension Data (e.g. on iOS 26.5).",
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.9.9",
+          "buildVersion": "89",
+          "date": "2026-11-15",
+          "size": 1918433,
+          "downloadURL": "https://github.com/kolbicz/WQFiles/releases/download/v0.9.9/WQFiles.ipa",
+          "localizedDescription": "App Groups now show their names on iOS 27.2+. Plain Background option, dark and tinted app icon, files you can't open are dimmed, and a clear notice on iOS 18 and older.",
+          "minOSVersion": "26.0"
+        },
         {
           "version": "0.9.8",
           "buildVersion": "88",

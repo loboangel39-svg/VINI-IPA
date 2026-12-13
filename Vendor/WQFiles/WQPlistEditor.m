@@ -100,7 +100,8 @@ static id wqp_default(WQPType t)
         case WQPTypeInteger: return @0;
         case WQPTypeReal: return @0.0;
         case WQPTypeBoolean: return @NO;
-        case WQPTypeDate: return NSDate.date;
+        // Whole seconds: an XML property list can't store a fraction.
+        case WQPTypeDate: return [NSDate dateWithTimeIntervalSinceReferenceDate:floor(NSDate.date.timeIntervalSinceReferenceDate)];
         case WQPTypeData: return [NSData data];
         case WQPTypeDictionary: return [NSMutableDictionary dictionary];
         case WQPTypeArray: return [NSMutableArray array];
@@ -176,13 +177,13 @@ static void wqp_alert(UIViewController *host, NSString *title, NSString *message
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     __weak typeof(self) weakSelf = self;
     if (self.isRoot) {
-        self.navigationItem.backAction = [UIAction actionWithHandler:^(UIAction *__unused a) { [weakSelf leave]; }];
+        wq_set_back_action(self, ^{ [weakSelf leave]; });
         [self load];
     } else {
-        self.navigationItem.backAction = [UIAction actionWithHandler:^(UIAction *__unused a) {
+        wq_set_back_action(self, ^{
             if ([weakSelf blockWhileSaving]) return;
             [weakSelf.navigationController popViewControllerAnimated:YES];
-        }];
+        });
     }
     [self updateBar];
 }
@@ -199,7 +200,13 @@ static void wqp_alert(UIViewController *host, NSString *title, NSString *message
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *error = nil;
         NSDictionary *__unused before = wq_file_version(path);
-        NSData *data = wq_read(path, WQPMaxSerializedBytes, &error);
+        // One byte over the limit: a larger file is refused, not read in
+        // part (a valid XML prefix would parse and later overwrite it; DR-39).
+        NSData *data = wq_read(path, WQPMaxSerializedBytes + 1, &error);
+        if (data.length > WQPMaxSerializedBytes) {
+            data = nil;
+            error = WQLocalizedFormat(@"The property list is too large to edit (maximum %lu MiB).", (unsigned long)(WQPMaxSerializedBytes / (1024 * 1024)));
+        }
         NSDictionary *version = wq_file_version(path);
         if (data && (!before || ![before isEqualToDictionary:version])) {
             data = nil;
@@ -207,7 +214,17 @@ static void wqp_alert(UIViewController *host, NSString *title, NSString *message
         }
         NSPropertyListFormat format = NSPropertyListBinaryFormat_v1_0;
         NSError *parseError = nil;
-        id root = data ? [NSPropertyListSerialization propertyListWithData:data
+        // A binary plist can reference one object many times. Parsed
+        // immutably those stay shared; the editable copy gives each its own,
+        // so 150 bytes can turn into gigabytes. Count first.
+        id shared = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable
+                                                                     format:NULL error:&parseError] : nil;
+        NSUInteger budget = WQPMaxEditableNodes;
+        if (shared && !WQPCountNodes(shared, &budget)) {
+            data = nil;
+            error = WQLocalizedFormat(@"The property list is too large to edit (maximum %lu MiB).", (unsigned long)(WQPMaxSerializedBytes / (1024 * 1024)));
+        }
+        id root = data && shared ? [NSPropertyListSerialization propertyListWithData:data
                                                                   options:NSPropertyListMutableContainersAndLeaves
                                                                    format:&format error:&parseError] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -325,20 +342,13 @@ static void wqp_alert(UIViewController *host, NSString *title, NSString *message
             [nav popToViewController:nav.viewControllers[rootIndex - 1] animated:then == nil];
         if (then) then();
     };
-    if (!self.doc.edit.dirty) { go(); return; }
-    UIAlertController *a = wq_alert_controller(@"Discard changes?", @"Your edits to this property list have not been saved.", UIAlertControllerStyleAlert);
-    [a addAction:wq_alert_action(@"Keep Editing", UIAlertActionStyleCancel, nil)];
-    [a addAction:wq_alert_action(@"Discard", UIAlertActionStyleDestructive, ^(UIAlertAction *__unused x) {
-        [self.doc.edit discard];
-        go();
-    })];
-    [self presentViewController:a animated:YES completion:nil];
+    [self discardIfConfirmedThen:go];
 }
 
-// Home button: ask before throwing away unsaved changes.
-- (void)confirmLeaveThen:(void (^)(void))proceed
+// Runs `proceed` at once without unsaved edits, else after the user agreed
+// to throw them away.
+- (void)discardIfConfirmedThen:(void (^)(void))proceed
 {
-    if ([self blockWhileSaving]) return;
     if (!self.doc.edit.dirty) { proceed(); return; }
     UIAlertController *a = wq_alert_controller(@"Discard changes?", @"Your edits to this property list have not been saved.", UIAlertControllerStyleAlert);
     [a addAction:wq_alert_action(@"Keep Editing", UIAlertActionStyleCancel, nil)];
@@ -347,6 +357,13 @@ static void wqp_alert(UIViewController *host, NSString *title, NSString *message
         proceed();
     })];
     [self presentViewController:a animated:YES completion:nil];
+}
+
+// Home button: ask before throwing away unsaved changes.
+- (void)confirmLeaveThen:(void (^)(void))proceed
+{
+    if ([self blockWhileSaving]) return;
+    [self discardIfConfirmedThen:proceed];
 }
 
 - (void)save
@@ -386,6 +403,8 @@ static void wqp_alert(UIViewController *host, NSString *title, NSString *message
                                                                                       error:&serializationError] : nil;
             if (!snapshot) {
                 writeError = copyError ?: WQLocalized(@"The edited property list contains an unsupported value.");
+            } else if (format == NSPropertyListXMLFormat_v1_0 && WQPHasFractionalDate(snapshot)) {
+                writeError = WQLocalized(@"This XML property list can only store dates to the second, and a date here has a fraction of a second. Remove the fraction from the date, then save again. Nothing was saved.");
             } else if (!data) {
                 writeError = serializationError.localizedDescription ?: WQLocalized(@"The edited property list is not valid.");
             } else if (!WQPSerializedDataWithinLimit(data)) {
@@ -575,11 +594,13 @@ static void wqp_alert(UIViewController *host, NSString *title, NSString *message
         f.autocorrectionType = UITextAutocorrectionTypeNo;
         f.clearButtonMode = UITextFieldViewModeAlways;
         if (t == WQPTypeInteger) f.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
-        if (t == WQPTypeReal) f.keyboardType = UIKeyboardTypeDecimalPad;
+        // Not the decimal pad: it has no minus and no "e".
+        if (t == WQPTypeReal) f.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
     }];
     [a addAction:wq_alert_action(@"Cancel", UIAlertActionStyleCancel, nil)];
+    __weak UIAlertController *weakAlert = a;   // the action belongs to the alert
     [a addAction:wq_alert_action(@"Set", UIAlertActionStyleDefault, ^(UIAlertAction *__unused x) {
-        NSString *text = a.textFields.firstObject.text ?: @"";
+        NSString *text = weakAlert.textFields.firstObject.text ?: @"";
         id value = nil;
         if (t != WQPTypeData && !WQPStringInputWithinLimit(text)) {
             wqp_alert(self, @"Value too large", @"Scalar values are limited to 64 KB in this editor.");
@@ -595,12 +616,7 @@ static void wqp_alert(UIViewController *host, NSString *title, NSString *message
         switch (t) {
             case WQPTypeString: value = text; break;
             case WQPTypeInteger: value = WQPParseInteger(text); break;   // rejects overflow, keeps unsigned 64-bit
-            case WQPTypeReal: {
-                NSScanner *sc = [NSScanner scannerWithString:text];
-                double d;
-                if ([sc scanDouble:&d] && sc.isAtEnd) value = @(d);
-                break;
-            }
+            case WQPTypeReal: value = WQPParseReal(text); break;   // accepts "1,5"; rejects 1e999
             case WQPTypeDate: value = WQPParseDate(text); break;
             case WQPTypeData: {
                 NSData *data = WQParseHex(text, YES);

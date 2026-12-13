@@ -8,6 +8,8 @@ An existing entry for the same version is replaced, so re-uploading an IPA to
 a release just refreshes its size and date.  The version and build arguments
 are retained for compatibility, but must match the embedded IPA metadata.
 """
+from __future__ import annotations   # "X | None" hints on Xcode's Python 3.9
+
 import datetime
 import json
 import os
@@ -24,7 +26,7 @@ SOURCE = os.path.join(ROOT, "source.json")
 EXPECTED_APP_PATH = "Payload/WQFiles.app"
 EXPECTED_INFO_PATH = f"{EXPECTED_APP_PATH}/Info.plist"
 EXPECTED_EXECUTABLE_PATH = f"{EXPECTED_APP_PATH}/WQFiles"
-MINIMUM_IOS_VERSION = "26.0"
+MINIMUM_IOS_VERSION = "15.0"
 
 
 def _version_tuple(value: str) -> Tuple[int, ...]:
@@ -139,12 +141,13 @@ def _write_source_atomically(source_path: os.PathLike[str] | str, source: Dict[s
     try:
         if old_mode is not None:
             os.chmod(temporary, old_mode)
-        with os.fdopen(fd, "w", encoding="utf-8") as source_file:
+        source_file = os.fdopen(fd, "w", encoding="utf-8")
+        fd = -1  # the file object owns the descriptor now and closes it
+        with source_file:
             json.dump(source, source_file, indent=2, ensure_ascii=False)
             source_file.write("\n")
             source_file.flush()
             os.fsync(source_file.fileno())
-        fd = -1
 
         # Opening the directory before replacement makes the replacement and
         # directory durability step part of one controlled operation.

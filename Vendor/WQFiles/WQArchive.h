@@ -39,6 +39,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) NSUInteger expectedUnreadable;
 @end
 
+// An app container's metadata file, and the name extraction writes it under
+// instead. iOS refuses to create a file with the real name (EPERM on iOS
+// 27.2.1, issue #72), which made every container ZIP fail to extract; and an
+// extracted copy must not pose as real container metadata anyway. The
+// stand-in keeps its content, so the import can still tell whose data it is.
+static NSString *const kWQContainerMetadataName = @".com.apple.mobile_container_manager.metadata.plist";
+static NSString *const kWQContainerMetadataStandIn = @".wq-container-metadata.plist";
+
 // Plain POSIX calls; for local files and tests.
 WQArchiveIO *wq_archive_posix_io(void);
 // The POSIX error behind a Foundation file error (EIO when there is none).
@@ -64,7 +72,9 @@ BOOL wq_zip_write(NSArray<NSString *> *paths, NSString *zipPath, WQArchiveIO *io
 // outDir. Refuses archives that would unpack to more than maxBytes, encrypted
 // entries, unsupported compression, more than kWQZipMaxEntries entries and
 // too long or deep paths. Symbolic links in the archive are left
-// out (counted in *skipped); macOS "__MACOSX" metadata is ignored. On failure
+// out (counted in *skipped); macOS "__MACOSX" metadata is ignored. A
+// container metadata file is written as kWQContainerMetadataStandIn (counted
+// in *files like any other file). On failure
 // outDir may hold a partial result; the caller removes it.
 BOOL wq_zip_extract(NSString *zipPath, NSString *outDir, WQArchiveIO *io, unsigned long long maxBytes,
                     WQArchiveCancelled _Nullable cancelled, WQArchiveProgress _Nullable progress,

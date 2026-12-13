@@ -11,6 +11,43 @@ int main(void)
 {
     @autoreleasepool {
         NSFileManager *fm = NSFileManager.defaultManager;
+        NSString *lcReal = @"/private/var/mobile/Containers/Shared/AppGroup/B1E3527C-AA70-4F5C-A443-410B7D47ABBE";
+        check([WQGroupRootForPath([lcReal stringByAppendingString:@"/LiveContainer/Data/AppGroup/group.com.rileytestut.AltStore.X"]) isEqualToString:lcReal], @"LiveContainer stand-in maps to the real group");
+        check([WQGroupRootForPath(@"/var/mobile/Containers/Shared/AppGroup/ABC/LiveContainer/Data/AppGroup/g") isEqualToString:@"/var/mobile/Containers/Shared/AppGroup/ABC"], @"/var alias accepted");
+        check([WQGroupRootForPath(lcReal) isEqualToString:lcReal], @"plain group path unchanged");
+        check([WQGroupRootForPath(@"/private/var/mobile/Containers/Data/Application/X/LiveContainer/Data/AppGroup/g") hasSuffix:@"/g"], @"stand-in outside Shared/AppGroup unchanged");
+        check([WQGroupRootForPath(@"/private/var/mobile/Containers/Shared/AppGroup/A/B/LiveContainer/Data/AppGroup/g") hasSuffix:@"/g"], @"nested real group unchanged");
+        check(WQGroupRootForPath(nil) == nil, @"nil path");
+        check([WQGroupRootFromTokenPath(@"/private/var/mobile/Containers/Shared/AppGroup/E4D186B4-F6D2-477F-9850-0F96AAF59A49/Library/Caches")
+               isEqualToString:@"/private/var/mobile/Containers/Shared/AppGroup/E4D186B4-F6D2-477F-9850-0F96AAF59A49"], @"token path gives the group root");
+        check(WQGroupRootFromTokenPath(@"/private/var/mobile/Containers/Data/InternalDaemon/X/Library/Caches") == nil, @"token for another container is ignored");
+        check(WQGroupRootFromTokenPath(@"/private/var/mobile/Containers/Shared/AppGroup/A/B/Library/Caches") == nil, @"nested token path is ignored");
+        check(WQGroupRootFromTokenPath(@"/private/var/mobile/Containers/Shared/AppGroup/A/Library") == nil, @"token path without Caches is ignored");
+        check(WQGroupRootFromTokenPath(nil) == nil, @"no token path");
+        // The bundle ID siriactionsd identifies a client by (VCAccessSpecifier).
+        check([WQSiriClientBundleID(@"ABCDE12345.cz.kolbi.wqfiles", @"other") isEqualToString:@"cz.kolbi.wqfiles"], @"application-identifier wins over the signing identifier");
+        check([WQSiriClientBundleID(@"ABCDE12345.cz.kolbi.wqfiles.ABCDE12345", nil) isEqualToString:@"cz.kolbi.wqfiles.ABCDE12345"], @"only the team ID is cut off");
+        check([WQSiriClientBundleID(@"ABCDE12345.*", nil) isEqualToString:@"*"], @"a wildcard stays a wildcard (and matches no app)");
+        check([WQSiriClientBundleID(nil, @"cz.kolbi.wqfiles") isEqualToString:@"cz.kolbi.wqfiles"], @"ad-hoc signature: the signing identifier");
+        check([WQSiriClientBundleID(@"", @"cz.kolbi.wqfiles") isEqualToString:@"cz.kolbi.wqfiles"], @"empty application-identifier: the signing identifier");
+        check(WQSiriClientBundleID(@"ABCDE12345.", nil) == nil, @"team ID only: nothing");
+        check(WQSiriClientBundleID(nil, nil) == nil, @"neither: nothing");
+        check(WQSiriIDLooksLikeSignulous(@"app.black2545.jasper7513"), @"Signulous App ID (issue #95)");
+        check(!WQSiriIDLooksLikeSignulous(@"cz.kolbi.wqfiles"), @"a normal bundle ID isn't Signulous");
+        check(!WQSiriIDLooksLikeSignulous(@"cz.kolbi.wqfiles.MPBWHX6FXD"), @"an AltStore bundle ID isn't Signulous");
+        check(!WQSiriIDLooksLikeSignulous(@"app.example.myapp"), @"app. without the digits isn't Signulous");
+        check(!WQSiriIDLooksLikeSignulous(nil), @"nothing isn't Signulous");
+        check(!WQWorseQueryPatchedBuild(@"24C5037i"), @"27.3 beta 1 not patched");
+        check(WQWorseQueryPatchedBuild(@"24C5049d"), @"27.3 beta 2 patched");
+        check(WQWorseQueryPatchedBuild(@"24C5060a"), @"27.3 later beta patched");
+        check(WQWorseQueryPatchedBuild(@"24C66"), @"27.3 release patched");
+        check(WQWorseQueryPatchedBuild(@"24D5010a"), @"27.4 patched");
+        check(WQWorseQueryPatchedBuild(@"25A5300a"), @"iOS 28 patched");
+        check(!WQWorseQueryPatchedBuild(@"24B85"), @"27.2.1 not patched");
+        check(!WQWorseQueryPatchedBuild(@"24A350"), @"27.0.1 not patched");
+        check(!WQWorseQueryPatchedBuild(@"23H31"), @"iOS 26 not patched");
+        check(!WQWorseQueryPatchedBuild(@""), @"empty build not patched");
+        check(!WQWorseQueryPatchedBuild(@"garbage"), @"garbage build not patched");
         NSString *base = [NSTemporaryDirectory().stringByResolvingSymlinksInPath stringByAppendingPathComponent:
                           [@"WQAccessSafetyTests-" stringByAppendingString:NSUUID.UUID.UUIDString]];
         NSString *library = [base stringByAppendingPathComponent:@"Library"];
@@ -36,6 +73,12 @@ int main(void)
             check([fm fileExistsAtPath:[library stringByAppendingPathComponent:@".wq-caches-preserved/nested/sentinel"]], @"conflict retains preserved original");
             check(unlinkat(fd, "Caches", AT_REMOVEDIR) == 0 && WQCacheSwapRecover(fd), @"recover after fixture conflict removed");
             check(WQCacheSwapRecover(fd), @"recovery idempotent");
+            // Precomposed characters: the link holds the decomposed form.
+            for (NSString *target in @[@"/private/var/Caf\u00e9/\u00fcber", @"/private/var/\ud55c\uae00", @"/private/var/Cafe\u0301"]) {
+                check(WQCacheSwapBegin(fd, target), @"begin swap with a non-ASCII target");
+                check(WQCacheSwapRecover(fd), @"recover a non-ASCII target");
+                check(WQCacheSwapRecover(fd), @"non-ASCII recovery idempotent");
+            }
             // Reset Access Cache (#42): a foreign Caches link without our
             // marker blocks every token; reset clears it, keeps everything.
             check(renameat(fd, "Caches", fd, "Caches-real") == 0 && symlinkat("/private/var/other-app-target", fd, "Caches") == 0,
@@ -170,7 +213,39 @@ int main(void)
                 close(fd3);
             }
             check(!WQAbsolutePathGrammar(@"/private/var/../file") && !WQAbsolutePathGrammar(@"/private//var/file"), @"grammar rejects traversal and ambiguous empty components");
+            NSData *(^utf8)(NSString *) = ^NSData *(NSString *t) { return [t dataUsingEncoding:NSUTF8StringEncoding]; };
+            check([WQIdentityAttributeIdentifier(utf8(@"v: 01\nschema: 002\nuuid: 39B822B6-0A32-42A7-ACD8-B1E23F6279A6\ninstance-uuid: none\nidentifier: group.com.apple.newsd\n")) isEqualToString:@"group.com.apple.newsd"],
+                  @"identity attribute gives its identifier line");
+            check(WQIdentityAttributeIdentifier(utf8(@"v: 01\nuuid: x\n")) == nil, @"identity attribute without identifier gives nothing");
+            check(WQIdentityAttributeIdentifier(utf8(@"identifier: a.b\nidentifier: c.d\n")) == nil, @"two identifier lines give nothing");
+            check(WQIdentityAttributeIdentifier(utf8(@"identifier: \n")) == nil, @"empty identifier gives nothing");
+            check(WQIdentityAttributeIdentifier(utf8(@"identifier: a b\n")) == nil, @"identifier with spaces gives nothing");
             close(fd);
+            // Samples for the app-bundle probe: every index once, spread out.
+            check([WQSpreadSampleIndexes(0, 3) isEqualToArray:@[]] && [WQSpreadSampleIndexes(1, 3) isEqualToArray:@[@0]] &&
+                  [WQSpreadSampleIndexes(2, 3) isEqualToArray:(@[@0, @1])] && [WQSpreadSampleIndexes(3, 3) isEqualToArray:(@[@0, @1, @2])] &&
+                  [WQSpreadSampleIndexes(10, 3) isEqualToArray:(@[@0, @3, @6])], @"sample indexes never repeat (2 items: both)");
+            // "Keep Both": a renamed database takes its companions along.
+            check([WQSQLiteCompanionNameForMoved(@"db.sqlite-wal", @"db.sqlite", @"db 2.sqlite") isEqualToString:@"db 2.sqlite-wal"] &&
+                  [WQSQLiteCompanionNameForMoved(@"DB.sqlite-shm", @"db.sqlite", @"DB 2.sqlite") isEqualToString:@"DB 2.sqlite-shm"] &&
+                  [WQSQLiteCompanionNameForMoved(@"db.sqlite-journal", @"db.sqlite", @"db 3.sqlite") isEqualToString:@"db 3.sqlite-journal"],
+                  @"companions follow the database's new name");
+            check(!WQSQLiteCompanionNameForMoved(@"db.sqlite", @"db.sqlite", @"db 2.sqlite") &&
+                  !WQSQLiteCompanionNameForMoved(@"db.sqlite-wal", @"db.sqlite", nil) &&
+                  !WQSQLiteCompanionNameForMoved(@"other.sqlite-wal", @"db.sqlite", @"db 2.sqlite") &&
+                  !WQSQLiteCompanionNameForMoved(@"x", @"db.sqlite", @"db 2.sqlite"), @"the database itself and unmoved sets keep their names");
+            // Update check: version from source.json, compared as numbers.
+            check([WQUpdateVersionInSource(utf8(@"{\"apps\":[{\"version\":\"0.9.21\"},{\"version\":\"9\"}]}")) isEqualToString:@"0.9.21"],
+                  @"update version is the first app's");
+            check([WQUpdateVersionInSource(utf8(@"{\"apps\":[{\"name\":\"x\",\"versions\":[{\"version\":\"0.9.30\",\"buildVersion\":\"115\"},{\"version\":\"0.9.20\"}]}]}")) isEqualToString:@"0.9.30"] &&
+                  !WQUpdateVersionInSource(utf8(@"{\"apps\":[{\"versions\":[]}]}")) && !WQUpdateVersionInSource(utf8(@"{\"apps\":[{\"versions\":[{\"version\":3}]}]}")) &&
+                  !WQUpdateVersionInSource(utf8(@"{\"apps\":[{\"versions\":\"1.0\"}]}")),
+                  @"update version is the newest entry of the published source format");
+            check(!WQUpdateVersionInSource(utf8(@"{\"apps\":[]}")) && !WQUpdateVersionInSource(utf8(@"[1]")) && !WQUpdateVersionInSource(utf8(@"x")) &&
+                  !WQUpdateVersionInSource(utf8(@"{\"apps\":[{\"version\":7}]}")) && !WQUpdateVersionInSource([NSData data]) &&
+                  !WQUpdateVersionInSource(utf8(@"{\"apps\":[{\"version\":\"1.2.3.4.5.6.7.8.9.10.11\"}]}")), @"anything else in source.json gives no version");
+            check(WQVersionIsNewer(@"0.9.20", @"0.9.9") && !WQVersionIsNewer(@"0.9.9", @"0.9.20") && !WQVersionIsNewer(@"1.0", @"1.0") &&
+                  !WQVersionIsNewer(nil, @"1.0") && !WQVersionIsNewer(@"", @"1.0"), @"versions compare by number, not as text");
         } @finally {
             [fm removeItemAtPath:base error:nil];
         }

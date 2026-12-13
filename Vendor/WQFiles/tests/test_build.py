@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+from __future__ import annotations   # "X | None" hints on Xcode's Python 3.9
+
 import os
 import plistlib
 import stat
@@ -30,6 +32,69 @@ if [ "$1" = "--sdk" ] && [ "$3" = "clang" ]; then
     test -n "$output"
     printf '#!/bin/sh\nexit 0\n' > "$output"
     chmod +x "$output"
+    exit 0
+fi
+if [ "$1" = "--sdk" ] && [ "$3" = "--find" ]; then
+    printf '%s\n' "$FAKE_SDK/toolchain/usr/bin/$4"
+    exit 0
+fi
+if [ "$1" = "--sdk" ] && [ "$3" = "swiftc" ]; then
+    output=
+    constants=
+    previous=
+    for argument in "$@"; do
+        if [ "$previous" = "-o" ]; then output=$argument; fi
+        if [ "$previous" = "-emit-const-values-path" ]; then constants=$argument; fi
+        previous=$argument
+    done
+    test -n "$output" && test -n "$constants"
+    printf 'fixture object\n' > "$output"
+    printf '[]\n' > "$constants"
+    exit 0
+fi
+if [ "$1" = "appintentsmetadataprocessor" ]; then
+    output=
+    sources=
+    previous=
+    for argument in "$@"; do
+        if [ "$previous" = "--output" ]; then output=$argument; fi
+        if [ "$previous" = "--source-file-list" ]; then sources=$argument; fi
+        previous=$argument
+    done
+    test -n "$output"
+    if [ "${FAKE_NO_INTENTS:-0}" != 1 ]; then
+        mkdir -p "$output/Metadata.appintents"
+        if [ "${FAKE_EMPTY_INTENTS:-0}" = 1 ]; then
+            printf '{"actions":{}}\n' > "$output/Metadata.appintents/extract.actionsdata"
+        else
+            # One entry per action the Swift source declares, like the real tool.
+            sed -n 's/^struct \([A-Za-z0-9_]*\): AppIntent.*/"\1"/p' "$(cat "$sources")" > "$output/Metadata.appintents/extract.actionsdata"
+        fi
+    fi
+    exit 0
+fi
+if [ "$1" = "actool" ]; then
+    compile=
+    partial=
+    previous=
+    for argument in "$@"; do
+        if [ "$previous" = "--compile" ]; then compile=$argument; fi
+        if [ "$previous" = "--output-partial-info-plist" ]; then partial=$argument; fi
+        previous=$argument
+    done
+    test -n "$compile" && test -n "$partial"
+    test -f "$2/AppIcon.appiconset/AppIcon1024-dark.png"
+    test -f "$2/AppIcon.appiconset/AppIcon1024-tinted.png"
+    printf 'fixture catalog\n' > "$compile/Assets.car"
+    printf 'fixture icon\n' > "$compile/AppIcon60x60@2x.png"
+    cat > "$partial" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict>
+<key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array>
+<key>CFBundleIconName</key><string>AppIcon</string></dict></dict>
+</dict></plist>
+PLIST
     exit 0
 fi
 exit 2
@@ -82,6 +147,17 @@ exec /usr/bin/unzip "$@"
 '''
 
 
+class DeclaredTypeTests(unittest.TestCase):
+    def test_apps_manager_backups_are_imported_as_zip(self):
+        # Import as Backup's picker offers ZIPs; an .adbk is one (issue #19).
+        with (ROOT / "Info.plist").open("rb") as plist_file:
+            info = plistlib.load(plist_file)
+        adbk = [t for t in info.get("UTImportedTypeDeclarations", [])
+                if "adbk" in t.get("UTTypeTagSpecification", {}).get("public.filename-extension", [])]
+        self.assertEqual(len(adbk), 1)
+        self.assertIn("public.zip-archive", adbk[0]["UTTypeConformsTo"])
+
+
 class StagedBuildTests(unittest.TestCase):
     def _fake_environment(self, directory: Path):
         fake_bin = directory / "bin"
@@ -108,10 +184,11 @@ class StagedBuildTests(unittest.TestCase):
             root = Path(directory)
             project = root / "project"
             project.mkdir()
-            for name in ("build.sh", "Info.plist", "entitlements.plist"):
+            for name in ("build.sh", "Info.plist", "entitlements.plist", "WQShortcuts.swift"):
                 shutil.copy2(ROOT / name, project / name)
             (project / "icons").mkdir()
-            (project / "icons" / "AppIcon60x60@2x.png").write_bytes(b"fixture icon")
+            for name in ("AppIcon1024.png", "AppIcon1024-dark.png", "AppIcon1024-tinted.png"):
+                (project / "icons" / name).write_bytes(b"fixture icon")
             environment = self._fake_environment(root)
             environment.pop("WQFILES_FINAL_IPA", None)
             result = subprocess.run(
@@ -125,10 +202,11 @@ class StagedBuildTests(unittest.TestCase):
     def _project_copy(self, root: Path, runner: str | None, executable: bool = True) -> Path:
         project = root / "project"
         project.mkdir()
-        for name in ("build.sh", "Info.plist", "entitlements.plist"):
+        for name in ("build.sh", "Info.plist", "entitlements.plist", "WQShortcuts.swift"):
             shutil.copy2(ROOT / name, project / name)
         (project / "icons").mkdir()
-        (project / "icons" / "AppIcon60x60@2x.png").write_bytes(b"fixture icon")
+        for name in ("AppIcon1024.png", "AppIcon1024-dark.png", "AppIcon1024-tinted.png"):
+            (project / "icons" / name).write_bytes(b"fixture icon")
         (project / "tests").mkdir()
         if runner is not None:
             path = project / "tests" / "run_all_tests.sh"
@@ -192,7 +270,7 @@ class StagedBuildTests(unittest.TestCase):
 
     def test_compiles_for_the_info_plist_minimum_os(self):
         # Executable policy check: the deployment target build.sh actually
-        # passes to clang must equal the documented 26.0 and Info.plist.
+        # passes to clang must equal the documented 15.0 and Info.plist.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             final = root / "out" / "WQFiles.ipa"
@@ -208,9 +286,9 @@ class StagedBuildTests(unittest.TestCase):
             arguments = (root / "clang-args").read_text(encoding="utf-8").splitlines()
             with (ROOT / "Info.plist").open("rb") as plist_file:
                 minimum = plistlib.load(plist_file)["MinimumOSVersion"]
-            self.assertEqual(minimum, "26.0")
+            self.assertEqual(minimum, "15.0")
             targets = [a for a in arguments if a.startswith("-miphoneos-version-min=")]
-            self.assertEqual(targets, ["-miphoneos-version-min=26.0"])
+            self.assertEqual(targets, ["-miphoneos-version-min=15.0"])
 
     def test_success_publishes_only_a_validated_zip(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -230,6 +308,15 @@ class StagedBuildTests(unittest.TestCase):
                 self.assertIsNone(archive.testzip())
                 self.assertIn("Payload/WQFiles.app/WQFiles", archive.namelist())
                 self.assertIn("Payload/WQFiles.app/Info.plist", archive.namelist())
+                self.assertIn("Payload/WQFiles.app/Assets.car", archive.namelist())
+                # Every version's notes ship in the app (Settings → Release Notes).
+                notes = sorted(path.name for path in ROOT.glob("RELEASE_NOTES_*.md"))
+                self.assertTrue(notes)
+                for name in notes:
+                    self.assertIn(f"Payload/WQFiles.app/ReleaseNotes/{name}", archive.namelist())
+                info = plistlib.loads(archive.read("Payload/WQFiles.app/Info.plist"))
+                self.assertEqual(info["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconName"], "AppIcon")
+                self.assertNotIn("CFBundleIcons~ipad", info)
 
     def test_zip_failure_preserves_existing_final_ipa_and_cleans_siblings(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -266,6 +353,32 @@ class StagedBuildTests(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(final.read_bytes(), original)
+
+    def _build_with(self, variable):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            final = root / "release" / "WQFiles.ipa"
+            final.parent.mkdir()
+            environment = self._fake_environment(root)
+            environment["WQFILES_FINAL_IPA"] = str(final)
+            environment[variable] = "1"
+            result = subprocess.run(
+                [str(BUILD)], cwd=ROOT, env=environment,
+                text=True, capture_output=True, check=False,
+            )
+            return result, final.exists()
+
+    def test_missing_shortcuts_metadata_fails_the_build(self):
+        result, published = self._build_with("FAKE_NO_INTENTS")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Shortcuts metadata", result.stderr + result.stdout)
+        self.assertFalse(published)
+
+    def test_shortcuts_metadata_without_the_actions_fails_the_build(self):
+        result, published = self._build_with("FAKE_EMPTY_INTENTS")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not list", result.stderr + result.stdout)
+        self.assertFalse(published)
 
 
 if __name__ == "__main__":

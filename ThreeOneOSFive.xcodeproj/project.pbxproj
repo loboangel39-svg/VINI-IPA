@@ -105,6 +105,13 @@
 		AB1050010000000000000029 /* WQTrash.m in Sources */ = {isa = PBXBuildFile; fileRef = AB1050000000000000000029; };
 		AB105001000000000000002B /* WQUI.m in Sources */ = {isa = PBXBuildFile; fileRef = AB105000000000000000002B; };
 		AB1050020000000000000002 = {isa = PBXBuildFile; fileRef = AB1050020000000000000001; };
+		AB31CE9A7329623FD68CC73F /* WQCrash.m in Sources */ = {isa = PBXBuildFile; fileRef = AB31CEF92B2D255C8E88805C /* WQCrash.m */; };
+		AB31CE1C854F2046DF157B46 /* WQHotdog.m in Sources */ = {isa = PBXBuildFile; fileRef = AB31CE5C7FDDD3-625878A06 /* WQHotdog.m */; };
+		AB31CE172129364D7B736D4D /* WQInspector.m in Sources */ = {isa = PBXBuildFile; fileRef = AB31CECFF297F96A57325C6A /* WQInspector.m */; };
+		AB31CEAF00555B0AA5F0FE-A /* WQScanTask.m in Sources */ = {isa = PBXBuildFile; fileRef = AB31CEF05BC86E55FE6DCB55 /* WQScanTask.m */; };
+		AB31CEA7991368023CB6CD-2 /* WQShortcuts.m in Sources */ = {isa = PBXBuildFile; fileRef = AB31CE106FB0EB4A35EAB24A /* WQShortcuts.m */; };
+		AB31CE64BDF0143EE7AA4F3E /* WQTheme.m in Sources */ = {isa = PBXBuildFile; fileRef = AB31CE6B44D297311E88CE31 /* WQTheme.m */; };
+		AB31CE3BCD25DA61977F8161 /* WQWebServer.m in Sources */ = {isa = PBXBuildFile; fileRef = AB31CEAADF8A1D0F7A2FB8-F /* WQWebServer.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -253,6 +260,30 @@
 		AB105000000000000000002A /* WQUI.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQUI.h; sourceTree = "<group>"; };
 		AB105000000000000000002B /* WQUI.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQUI.m; sourceTree = "<group>"; };
 		AB1050020000000000000001 = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = WQFilesResources.bundle; sourceTree = "<group>"; };
+		AB31CEF92B2D205C8E88855C /* WQCrash.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQCrash.h; sourceTree = "<group>"; };
+		AB31CE5C7FDDCE-625879506 /* WQHotdog.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQHotdog.h; sourceTree = "<group>"; };
+		AB31CE5C7FDDCE-625879506 /* WQHotdog.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQHotdog.h; sourceTree = "<group>"; };
+		AB31CECFF297F46A5732516A /* WQInspector.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQInspector.h; sourceTree = "<group>"; };
+		AB31CEFA4CD17B5FE974DE5F /* WQScanJournal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQScanJournal.h; sourceTree = "<group>"; };
+		AB31CEF05BC86955FE6DCC55 /* WQScanTask.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQScanTask.h; sourceTree = "<group>"; };
+		AB31CE106FB0E64A35EABD4A /* WQShortcuts.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQShortcuts.h; sourceTree = "<group>"; };
+		AB31CE0158678B5B023DD25B /* WQStoreIconsSupport.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQStoreIconsSupport.h; sourceTree = "<group>"; };
+		AB31CEEFF2FB8F4A575E2A4A /* WQTextSupport.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQTextSupport.h; sourceTree = "<group>"; };
+		AB31CE6B44D292311E88C931 /* WQTheme.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQTheme.h; sourceTree = "<group>"; };
+		AB31CEAADF8A180F7A2FBD-F /* WQWebServer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQWebServer.h; sourceTree = "<group>"; };
+		AB31CEAADF8A180F7A2FBD-F /* WQWebServer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQWebServer.h; sourceTree = "<group>"; };
+		AB31CE47DC04EE1D865EB51D /* WQWebSupport.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQWebSupport.h; sourceTree = "<group>"; };
+		AB31CEF92B2D255C8E88805C /* WQCrash.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQCrash.m; sourceTree = "<group>"; };
+		AB31CE5C7FDDD3-625878A06 /* WQHotdog.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQHotdog.m; sourceTree = "<group>"; };
+		AB31CE5C7FDDD3-625878A06 /* WQHotdog.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQHotdog.m; sourceTree = "<group>"; };
+		AB31CE5C7FDDD3-625878A06 /* WQHotdog.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQHotdog.m; sourceTree = "<group>"; };
+		AB31CECFF297F96A57325C6A /* WQInspector.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQInspector.m; sourceTree = "<group>"; };
+		AB31CEF05BC86E55FE6DCB55 /* WQScanTask.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQScanTask.m; sourceTree = "<group>"; };
+		AB31CE106FB0EB4A35EAB24A /* WQShortcuts.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQShortcuts.m; sourceTree = "<group>"; };
+		AB31CE6B44D297311E88CE31 /* WQTheme.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQTheme.m; sourceTree = "<group>"; };
+		AB31CEAADF8A1D0F7A2FB8-F /* WQWebServer.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQWebServer.m; sourceTree = "<group>"; };
+		AB31CEAADF8A1D0F7A2FB8-F /* WQWebServer.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQWebServer.m; sourceTree = "<group>"; };
+		AB31CEAADF8A1D0F7A2FB8-F /* WQWebServer.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQWebServer.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -491,7 +522,25 @@
 				AB1050000000000000000029 /* WQTrash.m */,
 				AB105000000000000000002A /* WQUI.h */,
 				AB105000000000000000002B /* WQUI.m */,
-			);
+							AB31CEF92B2D205C8E88855C /* WQCrash.h */,
+				AB31CE5C7FDDCE-625879506 /* WQHotdog.h */,
+				AB31CECFF297F46A5732516A /* WQInspector.h */,
+				AB31CEFA4CD17B5FE974DE5F /* WQScanJournal.h */,
+				AB31CEF05BC86955FE6DCC55 /* WQScanTask.h */,
+				AB31CE106FB0E64A35EABD4A /* WQShortcuts.h */,
+				AB31CE0158678B5B023DD25B /* WQStoreIconsSupport.h */,
+				AB31CEEFF2FB8F4A575E2A4A /* WQTextSupport.h */,
+				AB31CE6B44D292311E88C931 /* WQTheme.h */,
+				AB31CEAADF8A180F7A2FBD-F /* WQWebServer.h */,
+				AB31CE47DC04EE1D865EB51D /* WQWebSupport.h */,
+				AB31CEF92B2D255C8E88805C /* WQCrash.m */,
+				AB31CE5C7FDDD3-625878A06 /* WQHotdog.m */,
+				AB31CECFF297F96A57325C6A /* WQInspector.m */,
+				AB31CEF05BC86E55FE6DCB55 /* WQScanTask.m */,
+				AB31CE106FB0EB4A35EAB24A /* WQShortcuts.m */,
+				AB31CE6B44D297311E88CE31 /* WQTheme.m */,
+				AB31CEAADF8A1D0F7A2FB8-F /* WQWebServer.m */,
+);
 			path = WQFiles;
 			sourceTree = "<group>";
 		};
@@ -656,6 +705,11 @@
 				3105A243 /* WQFilesIdentityResolver.swift in Sources */,
 				3105A244 /* WQLaunchServicesPhase1.m in Sources */,
 				3105A245 /* WQBundleIdentityCoordinator.swift in Sources */,
+				AB31CE9A7329623FD68CC73F /* WQCrash.m in Sources */,
+				AB31CE1C854F2046DF157B46 /* WQHotdog.m in Sources */,
+				AB31CE172129364D7B736D4D /* WQInspector.m in Sources */,
+				AB31CE64BDF0143EE7AA4F3E /* WQTheme.m in Sources */,
+				AB31CE3BCD25DA61977F8161 /* WQWebServer.m in Sources */,
 );
 			runOnlyForDeploymentPostprocessing = 0;
 		};
