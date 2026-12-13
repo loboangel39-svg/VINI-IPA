@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-ui-validation:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -17,8 +17,12 @@ jobs:
           ls /Applications | grep Xcode || true
           if [ -d "/Applications/Xcode_16.4.app" ]; then
             sudo xcode-select -s /Applications/Xcode_16.4.app
+          elif [ -d "/Applications/Xcode_16.3.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_16.3.app
           elif [ -d "/Applications/Xcode_16.2.app" ]; then
             sudo xcode-select -s /Applications/Xcode_16.2.app
+          elif [ -d "/Applications/Xcode_16.1.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_16.1.app
           else
             sudo xcode-select -s /Applications/Xcode.app
           fi
@@ -70,5 +74,6 @@ jobs:
           name: VINI-UI-Validation-simulator
           path: output/
           retention-days: 7
+
 
 
