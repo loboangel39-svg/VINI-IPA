@@ -9,7 +9,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-latest
 
     steps:
       - name: Checkout
@@ -17,18 +17,7 @@ jobs:
 
       - name: Select Xcode
         run: |
-          ls /Applications | grep Xcode || true
-          if [ -d "/Applications/Xcode_16.4.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.4.app
-          elif [ -d "/Applications/Xcode_16.3.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.3.app
-          elif [ -d "/Applications/Xcode_16.2.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.2.app
-          elif [ -d "/Applications/Xcode_16.1.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.1.app
-          else
-            sudo xcode-select -s /Applications/Xcode.app
-          fi
+          sudo xcode-select -s /Applications/Xcode.app
           xcodebuild -version
 
       # CACHE: Acelera builds futuros
@@ -133,4 +122,5 @@ jobs:
           name: VINI-functional-test-unsigned-ipa
           path: output/
           retention-days: 7
+
 
