@@ -31,7 +31,8 @@ final class AuthorizedCatalogService: ObservableObject {
             self.isResolving = true
             self.lastError = nil
         }
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
             let bundleMetadata = ContainerStore.applicationBundleMetadataCatalog()
             let apiApps = ContainerStore.applyingBundleMetadata(to: ContainerStore.installedAppsFromAPI(), catalog: bundleMetadata)
             if apiApps.isEmpty { log("catalog: installed-app API unavailable; trying MCM class-2 enumeration...") }
