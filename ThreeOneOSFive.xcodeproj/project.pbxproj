@@ -727,6 +727,8 @@
 				AB31CE3BCD25DA61977F8161 /* WQWebServer.m in Sources */,
 				3105A246 /* WQIdentityHealth.swift in Sources */,
 				AB31CE00A000000000000003 /* worse_query.m in Sources */,
+				AB31CEAF00555B0AA5F0FEAA /* WQScanTask.m in Sources */,
+				AB31CEA7991368023CB6CD22 /* WQShortcuts.m in Sources */,
 );
 			runOnlyForDeploymentPostprocessing = 0;
 		};
