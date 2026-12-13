@@ -58,7 +58,7 @@ final class AuthorizedCatalogService: ObservableObject {
             let newPathCount = verifiedApps.filter { !originalPathSet.contains(ContainerDiscoveryMerger.canonicalPath($0.containerPath)) }.count
             log("wqfiles: comparison original=\(baseIdentifiedApps.count), filesystem=\(filesystemApps.count), verified=\(verifiedApps.count), additional=\(newPathCount), unresolved=\(max(0, filesystemApps.count - verifiedApps.count))")
 
-            let identityComparison = WQBundleIdentityCoordinator.evaluate(containerPaths: filesystemApps.map(.containerPath), original: identities)
+            let identityComparison = WQBundleIdentityCoordinator.evaluate(containerPaths: filesystemApps.map(\.containerPath), original: identities)
             WQBundleIdentityCoordinator.emitDiagnostics(identityComparison, containerCount: filesystemApps.count)
             if !identityComparison.additionalApps.isEmpty {
                 verifiedApps = ContainerDiscoveryMerger.merge(enumerated: verifiedApps, identified: identityComparison.additionalApps, path: { $0.containerPath })
@@ -73,7 +73,7 @@ final class AuthorizedCatalogService: ObservableObject {
             }
 
             let launchServicesIdentifiers = ContainerStore.launchServicesStoreIdentifiers()
-            let mhaIdentifiers = MHAIdentifierCatalog.identifiers(dynamic: dynamicIdentifiers, installed: apiApps.map(.bundleID), research: ContainerStore.researchAppIdentifiers, custom: bundleMetadata.keys.sorted(), launchServices: launchServicesIdentifiers)
+            let mhaIdentifiers = MHAIdentifierCatalog.identifiers(dynamic: dynamicIdentifiers, installed: apiApps.map(\.bundleID), research: ContainerStore.researchAppIdentifiers, custom: bundleMetadata.keys.sorted(), launchServices: launchServicesIdentifiers)
             log("catalog: MHA catalog dynamic=\(dynamicIdentifiers.count), installed=\(apiApps.count), research=\(ContainerStore.researchAppIdentifiers.count), LaunchServices=\(launchServicesIdentifiers.count) -> \(mhaIdentifiers.count) candidates")
             let mhaApps = ContainerStore.installedAppsFromMHACandidates(identifiers: mhaIdentifiers, bundleMetadata: bundleMetadata) { discoveredApps in
                 var progressiveResult = AppDataCatalogMerger.merge(identified: discoveredApps + baseIdentifiedApps, fallback: [], identifier: { $0.bundleID }, path: { $0.containerPath })
