@@ -113,6 +113,7 @@
 		AB31CE64BDF0143EE7AA4F3E /* WQTheme.m in Sources */ = {isa = PBXBuildFile; fileRef = AB31CE6B44D297311E88CE31 /* WQTheme.m */; };
 		AB31CE3BCD25DA61977F8161 /* WQWebServer.m in Sources */ = {isa = PBXBuildFile; fileRef = AB31CEAADF8A1D0F7A2FB8-F /* WQWebServer.m */; };
 		3105A246 /* WQIdentityHealth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105A123 /* WQIdentityHealth.swift */; };
+		AB31CE00A000000000000003 /* worse_query.m in Sources */ = {isa = PBXBuildFile; fileRef = AB31CE00A000000000000002 /* worse_query.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -286,6 +287,8 @@
 		AB31CEAADF8A1D0F7A2FB8-F /* WQWebServer.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQWebServer.m; sourceTree = "<group>"; };
 		AB31CEAADF8A1D0F7A2FB8-F /* WQWebServer.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQWebServer.m; sourceTree = "<group>"; };
 		3105A123 /* WQIdentityHealth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WQIdentityHealth.swift; sourceTree = "<group>"; };
+		AB31CE00A000000000000001 /* worse_query.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = worse_query.h; sourceTree = "<group>"; };
+		AB31CE00A000000000000002 /* worse_query.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = worse_query.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -349,8 +352,10 @@
 				3105F101 /* wallpaper_zip.h */,
 							3105A116 /* WQLaunchServicesPhase1.h */,
 				3105A117 /* WQLaunchServicesPhase1.m */,
-				3105A032 /* worse_query_adapter.h */,
+				3105A035 /* worse_query_adapter.h */,
 				3105A033 /* worse_query_adapter.m */,
+				AB31CE00A000000000000001 /* worse_query.h */,
+				AB31CE00A000000000000002 /* worse_query.m */,
 );
 			path = exploit;
 			sourceTree = "<group>";
@@ -721,6 +726,7 @@
 				AB31CE64BDF0143EE7AA4F3E /* WQTheme.m in Sources */,
 				AB31CE3BCD25DA61977F8161 /* WQWebServer.m in Sources */,
 				3105A246 /* WQIdentityHealth.swift in Sources */,
+				AB31CE00A000000000000003 /* worse_query.m in Sources */,
 );
 			runOnlyForDeploymentPostprocessing = 0;
 		};
