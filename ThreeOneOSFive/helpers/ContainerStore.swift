@@ -74,6 +74,25 @@ enum ContainerStore {
         let detail = lookupError.map(String.init) ?? "unavailable"
         log("patch: MHA-C2 could not resolve \(bundleID), detail=\(detail)")
 
+        if #available(iOS 26.0, *) {
+            wq_load_display_names()
+            var matches: [String] = []
+            for path in wq_ls_container_paths(nil) ?? [] {
+                guard isApplicationContainerPath(path) else { continue }
+                let canonical = ContainerDiscoveryMerger.canonicalPath(path)
+                guard wq_bundle_id_for_container(canonical) == bundleID else { continue }
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: canonical, isDirectory: &isDir), isDir.boolValue {
+                    matches.append(canonical)
+                }
+            }
+            let uniqueMatches = Array(Set(matches))
+            if uniqueMatches.count == 1, let current = uniqueMatches.first {
+                log("patch: WQFiles resolved \(bundleID) -> \(current)")
+                return current
+            }
+        }
+
         // Fallback for iOS builds where MCM refuses to hand out sandbox
         // tokens (e.g. iOS 18.1.x): scan the app-data root with the inode
         // walk and read each container's MCM metadata plist directly. The
@@ -421,6 +440,14 @@ enum ContainerStore {
             return names.map { (clean as NSString).appendingPathComponent($0) }
         }
 
+        if #available(iOS 26.0, *) {
+            let list = wq_enumerate(clean, maxInode, nil, nil) ?? []
+            if !list.isEmpty {
+                log("enumerate: wq_enumerate for \(clean) -> \(list.count) entries")
+                return list
+            }
+        }
+
         var pathC = clean.utf8CString.map { Int8($0) }
         guard let result = bad_query_list(&pathC, maxInode) else {
             log("enumerate: NULL for \(clean)")
@@ -461,16 +488,19 @@ enum ContainerStore {
         let metadataPath = metadataPath(for: containerPath)
 
         var data: Data?
-        if let fd = fopen(metadataPath, "r") {
-            var buffer = [UInt8](repeating: 0, count: 65536)
-            var bytes: [UInt8] = []
-            while true {
-                let n = fread(&buffer, 1, buffer.count, fd)
-                if n <= 0 { break }
-                bytes.append(contentsOf: buffer[0..<n])
+        if #available(iOS 26.0, *) { data = wq_read(metadataPath, 65536, nil) }
+        if data == nil {
+            if let fd = fopen(metadataPath, "r") {
+                var buffer = [UInt8](repeating: 0, count: 65536)
+                var bytes: [UInt8] = []
+                while true {
+                    let n = fread(&buffer, 1, buffer.count, fd)
+                    if n <= 0 { break }
+                    bytes.append(contentsOf: buffer[0..<n])
+                }
+                fclose(fd)
+                if !bytes.isEmpty { data = Data(bytes) }
             }
-            fclose(fd)
-            if !bytes.isEmpty { data = Data(bytes) }
         }
         if data == nil { data = try? Data(contentsOf: URL(fileURLWithPath: metadataPath)) }
 
