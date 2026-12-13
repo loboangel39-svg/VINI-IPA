@@ -8,28 +8,6 @@ private enum PatchPackagePickerPolicy {
     static let copiesSelectedDocument = true
 }
 
-private enum PatchResourceState: Equatable {
-    case loading
-    case ready
-    case error
-
-    var statusKey: String {
-        switch self {
-        case .loading: return "patch.resources_searching"
-        case .ready: return "patch.resources_ready"
-        case .error: return "patch.resources_error"
-        }
-    }
-
-    var statusSystemImage: String {
-        switch self {
-        case .loading: return "arrow.clockwise"
-        case .ready: return "checkmark.circle.fill"
-        case .error: return "exclamationmark.triangle.fill"
-        }
-    }
-}
-
 struct PatchProjectsView: View {
     @Environment(\.appLanguage) private var language
     @EnvironmentObject private var draftCoordinator: PatchDraftCoordinator
@@ -38,7 +16,6 @@ struct PatchProjectsView: View {
     @State private var showImporter = false
     @State private var searchText = ""
     @State private var selectedIDs: Set<UUID> = []
-    @State private var resourceState: PatchResourceState = .loading
     @State private var isApplyingSelection = false
     @State private var actionAlert: PatchStoreAlert?
 
@@ -98,19 +75,6 @@ struct PatchProjectsView: View {
                                 toggleSelection(for: item)
                             }
                         }
-                        .contextMenu {
-                            NavigationLink {
-                                PatchProjectDetailView(store: store, projectID: item.id)
-                            } label: {
-                                Label("Detalles", systemImage: "info.circle")
-                            }
-                            Button(role: .destructive) {
-                                selectedIDs.remove(item.id)
-                                store.delete(item: item)
-                            } label: {
-                                Label(language.text("common.delete"), systemImage: "trash")
-                            }
-                        }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) {
                                 selectedIDs.remove(item.id)
@@ -119,16 +83,11 @@ struct PatchProjectsView: View {
                                 Label(language.text("common.delete"), systemImage: "trash")
                             }
                         }
-                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
                     }
                 }
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(Color(.systemGroupedBackground))
+        .listStyle(.insetGrouped)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             applyBar
         }
@@ -159,7 +118,6 @@ struct PatchProjectsView: View {
         }
         .onAppear {
             store.reload()
-            simulateResourceLookup()
             pruneSelection()
         }
         .onChange(of: store.items.map(\.id)) { _ in
@@ -207,31 +165,18 @@ struct PatchProjectsView: View {
 
     private var resourceStatusCard: some View {
         HStack(spacing: 12) {
-            Group {
-                if resourceState == .loading {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Image(systemName: resourceState.statusSystemImage)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(resourceState == .error ? Color.orange : Color.green)
-                }
-            }
-            .frame(width: 20, height: 20)
+            Image(systemName: filteredItems.isEmpty ? "shippingbox" : "checkmark.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(filteredItems.isEmpty ? Color.secondary : Color.green)
+                .frame(width: 20, height: 20)
 
-            Text(resourceStateLabel)
+            Text(filteredItems.isEmpty ? "No hay recursos disponibles." : "Recursos disponibles.")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.primary)
 
             Spacer(minLength: 8)
 
-            if resourceState == .error {
-                Button("Reintentar") {
-                    simulateResourceLookup()
-                }
-                .font(.subheadline.weight(.semibold))
-                .buttonStyle(.borderless)
-            } else if resourceState == .ready {
+            if !filteredItems.isEmpty {
                 Text("\(filteredItems.count) disponible(s)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -280,21 +225,13 @@ struct PatchProjectsView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(AppTheme.accent)
-                .disabled(selectedCount == 0 || isApplyingSelection || resourceState == .loading)
+                .disabled(selectedCount == 0 || isApplyingSelection)
                 .accessibilityLabel(applyButtonTitle)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 8)
             .background(.bar)
-        }
-    }
-
-    private var resourceStateLabel: String {
-        switch resourceState {
-        case .loading: return "Buscando recursos..."
-        case .ready: return "Recursos disponibles."
-        case .error: return "No se pudieron cargar los recursos."
         }
     }
 
@@ -354,14 +291,7 @@ struct PatchProjectsView: View {
         selectedIDs = selectedIDs.intersection(valid)
     }
 
-    private func simulateResourceLookup() {
-        resourceState = .loading
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            // Simulated UI state: show ready when store is reachable; show error only when explicitly forced.
-            resourceState = .ready
-        }
-    }
+
 
     private func applySelected() {
         let items = selectedItems
@@ -496,19 +426,18 @@ private struct PatchProjectSelectableRow: View {
 
     private var accent: Color { AppTheme.accent }
     private var selectedFill: Color { Color.green.opacity(0.14) }
-    private var selectedBorder: Color { Color.green.opacity(0.55) }
-    private var normalFill: Color { Color(.secondarySystemGroupedBackground) }
+    private var selectedBorder: Color { Color.green.opacity(0.45) }
 
     var body: some View {
         HStack(spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(accent.opacity(0.12))
                 Image(systemName: item.project == nil ? "exclamationmark.triangle" : "shippingbox.fill")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(item.project == nil ? .orange : accent)
             }
-            .frame(width: 44, height: 44)
+            .frame(width: 40, height: 40)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.project?.name ?? item.packageURL.deletingPathExtension().lastPathComponent)
@@ -545,18 +474,18 @@ private struct PatchProjectSelectableRow: View {
                     .accessibilityLabel(language.text("patch.password_protected"))
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(isSelected ? selectedFill : normalFill)
+        .contentShape(Rectangle())
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isSelected ? selectedFill : Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(isSelected ? selectedBorder : Color.clear, lineWidth: 1)
+                )
+                .padding(.vertical, 2)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(isSelected ? selectedBorder : Color.primary.opacity(0.08), lineWidth: 1)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .animation(.easeInOut(duration: 0.15), value: isSelected)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
