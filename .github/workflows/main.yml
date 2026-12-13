@@ -1,4 +1,4 @@
-name: Build VINI
+﻿name: Build VINI
 
 on:
   workflow_dispatch:
@@ -29,23 +29,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-derived-data-
 
-      # Verificar que los nuevos archivos están en el proyecto
+      # Verificar que los nuevos archivos estǭn en el proyecto
       - name: Verify Swift files
         run: |
           echo "Archivos Swift en el proyecto:"
           find . -name "*.swift" -type f | head -20
           
-          # Verificar específicamente LoginManager y LoginView
+          # Verificar espec��ficamente LoginManager y LoginView
           if [ -f "LoginManager.swift" ]; then
-            echo "✓ LoginManager.swift encontrado"
+            echo "�o" LoginManager.swift encontrado"
           else
-            echo "⚠ LoginManager.swift no encontrado en raíz"
+            echo "�s� LoginManager.swift no encontrado en ra��z"
           fi
           
           if [ -f "LoginView.swift" ]; then
-            echo "✓ LoginView.swift encontrado"
+            echo "�o" LoginView.swift encontrado"
           else
-            echo "⚠ LoginView.swift no encontrado en raíz"
+            echo "�s� LoginView.swift no encontrado en ra��z"
           fi
 
       - name: Show schemes
@@ -57,19 +57,27 @@ jobs:
       # BUILD
       - name: Build
         run: |
-          xcodebuild \
-            -project ThreeOneOSFive.xcodeproj \
-            -scheme 3105 \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
-            PRODUCT_NAME=VINI \
-            INFOPLIST_KEY_CFBundleDisplayName=VINI \
-            INFOPLIST_KEY_CFBundleName=VINI \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            build
+          set +e
+          for i in 1 2 3; do
+            echo "Build attempt $i"
+            xcodebuild \
+              -project ThreeOneOSFive.xcodeproj \
+              -scheme 3105 \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath build \
+              PRODUCT_NAME=VINI \
+              INFOPLIST_KEY_CFBundleDisplayName=VINI \
+              INFOPLIST_KEY_CFBundleName=VINI \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              build && exit 0
+            echo "Attempt $i failed, retrying..."
+            rm -rf build/ModuleCache.noindex || true
+            sleep 10
+          done
+          exit 1
 
       # Opcional: Ejecutar tests unitarios
       # - name: Run Tests
@@ -93,7 +101,7 @@ jobs:
           echo "APP_PATH=$APP_PATH"
 
           if [ -z "$APP_PATH" ]; then
-            echo "No se encontró el .app"
+            echo "No se encontr�� el .app"
             exit 1
           fi
 
