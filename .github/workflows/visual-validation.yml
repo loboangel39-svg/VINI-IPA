@@ -14,65 +14,64 @@ jobs:
 
       - name: Select Xcode
         run: |
-          ls /Applications | grep Xcode || true
-          if [ -d "/Applications/Xcode_16.4.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.4.app
-          elif [ -d "/Applications/Xcode_16.3.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.3.app
-          elif [ -d "/Applications/Xcode_16.2.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.2.app
-          elif [ -d "/Applications/Xcode_16.1.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.1.app
-          else
-            sudo xcode-select -s /Applications/Xcode.app
-          fi
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode.app
           xcodebuild -version
+          xcodebuild -showsdks | tail -20
 
-      - name: Build (iOS Simulator visual validation)
+      - name: Xcode sanity check (minimal SwiftUI compile)
         run: |
-          set +e
-          for i in 1 2 3; do
-            echo "Build attempt $i"
-            xcodebuild \
-              -project ThreeOneOSFive.xcodeproj \
-              -scheme 3105 \
-              -configuration Debug \
-              -sdk iphonesimulator \
-              -destination 'generic/platform=iOS Simulator' \
-              -derivedDataPath build \
-              ARCHS=arm64 \
-              ONLY_ACTIVE_ARCH=YES \
-              PRODUCT_NAME=VINI-UI-Validation \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              build && exit 0
-            echo "Attempt $i failed, retrying..."
-            rm -rf build/ModuleCache.noindex || true
-            sleep 10
-          done
-          exit 1
+          set -euo pipefail
+          TMPDIR=$(mktemp -d)
+          mkdir -p "$TMPDIR/Minimal/Minimal"
+          cat > "$TMPDIR/Minimal/Minimal/MinimalApp.swift" <<'SWIFT'
+          import SwiftUI
+          @main
+          struct MinimalApp: App { var body: some Scene { WindowGroup { Text("ok") } } }
+          SWIFT
+          # compile as a single-file iOS simulator module to prove toolchain works
+          xcrun swiftc -typecheck -target arm64-apple-ios16.0-simulator \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            "$TMPDIR/Minimal/Minimal/MinimalApp.swift"
+          echo "Xcode/SwiftUI minimal typecheck: OK"
+
+      - name: Build PatchManager visual validation app (simulator)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project VisualValidation/PatchManagerVisualCheck/PatchManagerVisualCheck.xcodeproj \
+            -scheme PatchManagerVisualCheck \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build-ui-check \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
 
       - name: Package artifact
         run: |
           set -euo pipefail
           mkdir -p output
-          APP_PATH=$(find build/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" -type d | head -n 1)
+          APP_PATH=$(find build-ui-check/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" -type d | head -n 1)
           echo "APP_PATH=$APP_PATH"
           if [ -z "$APP_PATH" ]; then
             echo "No se encontró el .app"
             exit 1
           fi
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" output/VINI-UI-Validation-simulator.app.zip
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" output/PatchManagerVisualCheck-simulator.app.zip
           cd output
-          shasum -a 256 VINI-UI-Validation-simulator.app.zip > VINI-UI-Validation-simulator.app.zip.sha256
+          shasum -a 256 PatchManagerVisualCheck-simulator.app.zip > PatchManagerVisualCheck-simulator.app.zip.sha256
           ls -la
           echo "SHA256:"
-          cat VINI-UI-Validation-simulator.app.zip.sha256
-          echo "SIZE_BYTES=$(stat -f%z VINI-UI-Validation-simulator.app.zip)"
+          cat PatchManagerVisualCheck-simulator.app.zip.sha256
+          echo "SIZE_BYTES=$(stat -f%z PatchManagerVisualCheck-simulator.app.zip)"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VINI-UI-Validation-simulator
+          name: PatchManagerVisualCheck-simulator
           path: output/
           retention-days: 7
