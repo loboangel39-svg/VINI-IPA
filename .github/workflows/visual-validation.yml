@@ -30,7 +30,7 @@ jobs:
           struct MinimalApp: App { var body: some Scene { WindowGroup { Text("ok") } } }
           SWIFT
           # compile as a single-file iOS simulator module to prove toolchain works
-          xcrun swiftc -typecheck -target arm64-apple-ios16.0-simulator \
+          xcrun swiftc -typecheck -parse-as-library -target arm64-apple-ios16.0-simulator \
             -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
             "$TMPDIR/Minimal/Minimal/MinimalApp.swift"
           echo "Xcode/SwiftUI minimal typecheck: OK"
@@ -75,3 +75,4 @@ jobs:
           name: PatchManagerVisualCheck-simulator
           path: output/
           retention-days: 7
+
