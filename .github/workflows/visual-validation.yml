@@ -7,14 +7,21 @@ on:
 
 jobs:
   build-ui-validation:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Select Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode.app
+          ls /Applications | grep Xcode || true
+          if [ -d "/Applications/Xcode_16.4.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_16.4.app
+          elif [ -d "/Applications/Xcode_16.2.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_16.2.app
+          else
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
           xcodebuild -version
 
       - name: Build (iOS Simulator visual validation)
@@ -48,6 +55,7 @@ jobs:
           ls -la
           echo "SHA256:"
           cat VINI-UI-Validation-simulator.app.zip.sha256
+          echo "SIZE_BYTES=$(stat -f%z VINI-UI-Validation-simulator.app.zip)"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
