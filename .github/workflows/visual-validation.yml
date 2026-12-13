@@ -26,18 +26,25 @@ jobs:
 
       - name: Build (iOS Simulator visual validation)
         run: |
-          set -euo pipefail
-          xcodebuild \
-            -project ThreeOneOSFive.xcodeproj \
-            -scheme 3105 \
-            -configuration Debug \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build \
-            PRODUCT_NAME=VINI-UI-Validation \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            build
+          set +e
+          for i in 1 2 3; do
+            echo "Build attempt $i"
+            xcodebuild \
+              -project ThreeOneOSFive.xcodeproj \
+              -scheme 3105 \
+              -configuration Debug \
+              -sdk iphonesimulator \
+              -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath build \
+              PRODUCT_NAME=VINI-UI-Validation \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              build && exit 0
+            echo "Attempt $i failed, retrying..."
+            rm -rf build/ModuleCache.noindex || true
+            sleep 10
+          done
+          exit 1
 
       - name: Package artifact
         run: |
