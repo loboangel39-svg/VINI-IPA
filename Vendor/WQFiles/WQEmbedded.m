@@ -44,6 +44,31 @@ UIViewController *WQIntegratedMakeViewController(void) {
     return [WQEmbeddedHost new];
 }
 
+// The Apps list alone, hosted on its own navigation stack. The WQ Files start
+// screen is not shown and the bar stays hidden while the list is the root, so
+// the screen reads as part of the host app; a container's folders get the bar
+// back, because they need Back.
+@interface WQIntegratedAppsNavigationController : WQNavigationController
+@end
+
+@implementation WQIntegratedAppsNavigationController
+
+- (void)navigationController:(UINavigationController *)navigationController
+      willShowViewController:(UIViewController *)viewController
+                    animated:(BOOL)animated {
+    [super navigationController:navigationController willShowViewController:viewController animated:animated];
+    BOOL isRoot = navigationController.viewControllers.firstObject == viewController;
+    [navigationController setNavigationBarHidden:isRoot animated:animated];
+}
+
+@end
+
+UIViewController *WQIntegratedMakeAppsBrowser(void) {
+    WQIntegratedInitialize();
+    WQAppsViewController *apps = [WQAppsViewController new];
+    return [[WQIntegratedAppsNavigationController alloc] initWithRootViewController:apps];
+}
+
 NSDictionary *WQIntegratedIdentities(NSArray<NSString *> *paths) {
     WQIntegratedInitialize();
     wq_load_display_names();
