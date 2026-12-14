@@ -1721,6 +1721,22 @@ static BOOL wq_dir_size_cancellable(NSString *dir, NSString *taskID, WQScanCance
     [self scan];
 }
 
+// The host app should not need a manual pull after every launch. WQ restores
+// the last scan from its journal and shows it without scanning, so the first
+// time the list is shown in a process, run the same refresh pull-to-refresh
+// does. The restored rows stay visible while the scan catches up, and a scan
+// already running (first run, or the ten-minute age rule) is left alone.
+- (void)wq_autoRefreshOnFirstAppearance
+{
+    static BOOL refreshed;
+    if (refreshed || _mutating) return;
+    refreshed = YES;
+    if (_scanTask.running) return;
+    wq_enumerate_invalidate();
+    wq_display_names_reset_miss();
+    [self scan];
+}
+
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];

@@ -60,7 +60,18 @@ static UIColor *wq_vini_accent(void)
 @interface WQIntegratedAppsViewController : WQAppsViewController
 @end
 
+// Implemented in WQApps.m; used only by this integrated subclass.
+@interface WQAppsViewController (WQIntegratedAutoRefresh)
+- (void)wq_autoRefreshOnFirstAppearance;
+@end
+
 @implementation WQIntegratedAppsViewController
+
+- (void)viewWillAppear:(BOOL)animated
+{
+    [super viewWillAppear:animated];
+    [self wq_autoRefreshOnFirstAppearance];
+}
 
 - (void)viewDidLoad
 {
