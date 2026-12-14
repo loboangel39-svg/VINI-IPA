@@ -22,15 +22,16 @@ enum AppTheme {
                 : UIColor(red: 0.13, green: 0.13, blue: 0.13, alpha: 1.00) // Casi negro (#222222)
         }
     )
-    static let pageBackground = Color(uiColor: .systemBackground)
-    static let consoleBackground = Color(uiColor: .secondarySystemBackground)
-    static let pageInset: CGFloat = 16
-    static let rowIconSize: CGFloat = 17
-    static let rowIconFrame: CGFloat = 28
-    static let fileRowIconSize: CGFloat = 17
-    static let fileRowIconFrame: CGFloat = 30
-    static let fileRowHeight: CGFloat = 60
-    static let appIconSize: CGFloat = 32
+    // WQ Files-like grouped background for list-driven screens.
+    static let pageBackground = Color(uiColor: .systemGroupedBackground)
+    static let consoleBackground = Color(uiColor: .secondarySystemGroupedBackground)
+    static let pageInset: CGFloat = 20
+    static let rowIconSize: CGFloat = 18
+    static let rowIconFrame: CGFloat = 30
+    static let fileRowIconSize: CGFloat = 18
+    static let fileRowIconFrame: CGFloat = 32
+    static let fileRowHeight: CGFloat = 56
+    static let appIconSize: CGFloat = 42
     static let emptyIconSize: CGFloat = 30
     static let selectionIconSize: CGFloat = 18
 }

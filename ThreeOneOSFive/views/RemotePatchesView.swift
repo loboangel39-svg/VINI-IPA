@@ -38,6 +38,8 @@ struct RemotePatchesView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(AppTheme.pageBackground)
     }
     
     private var emptyState: some View {
