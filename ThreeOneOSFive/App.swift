@@ -16,6 +16,7 @@ struct ThreeOneOSFiveApp: App {
     @AppStorage("sessionExpiresAt") private var sessionExpiresAt: Double = 0
     @AppStorage("currentLicenseKey") private var currentLicenseKey: String = ""
     @State private var isCheckingAutoLogin = true
+    @State private var filesScanReady = false
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -203,6 +204,14 @@ struct ThreeOneOSFiveApp: App {
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 .zIndex(1)
             }
+
+            if !showOnboarding && !filesScanReady {
+                FilesPreloadGateView(isReady: $filesScanReady)
+                    .environment(\.appLanguage, language)
+                    .environment(\.locale, language.locale)
+                    .transition(.opacity)
+                    .zIndex(2)
+            }
         }
         .displayIdentityAttribution(isPresented: $showAttribution, enabled: !showOnboarding)
         .sheet(isPresented: $showAttribution) {
@@ -370,4 +379,63 @@ class AppState: ObservableObject {
             }
         }
     }
+}
+
+private struct FilesPreloadGateView: View {
+    @Binding var isReady: Bool
+    @State private var progress: Double = 0.15
+
+    var body: some View {
+        ZStack {
+            AppTheme.pageBackground.ignoresSafeArea()
+            VStack(spacing: 18) {
+                Spacer()
+                AppLogo(size: 72)
+                Text("VINI")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                ProgressView(value: progress)
+                    .progressViewStyle(.linear)
+                    .tint(AppTheme.accent)
+                    .frame(maxWidth: 260)
+                Text("Cargando archivos…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(24)
+
+            // Mount Files browser hidden so it performs its normal scan.
+            HiddenFilesPreloader()
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
+                .allowsHitTesting(false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("WQAppsScanDidFinish"))) { _ in
+            finish()
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.8)) { progress = 0.7 }
+        }
+        .task {
+            // Safety fallback: don't block forever if no finish notification arrives.
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            finish()
+        }
+    }
+
+    private func finish() {
+        guard !isReady else { return }
+        progress = 1
+        withAnimation(.easeOut(duration: 0.25)) {
+            isReady = true
+        }
+    }
+}
+
+private struct HiddenFilesPreloader: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        WQIntegratedMakeAppsBrowser()
+    }
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
 }

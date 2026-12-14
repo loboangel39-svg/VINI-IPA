@@ -1748,7 +1748,11 @@ static BOOL wq_dir_size_cancellable(NSString *dir, NSString *taskID, WQScanCance
         [self scan];
         return;
     }
-    if (!_scanning && _apps) [self refreshBackups];
+    if (!_scanning && _apps) {
+        [self refreshBackups];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"WQAppsScanDidFinish" object:nil];
+        return;
+    }
 }
 
 
@@ -1778,6 +1782,9 @@ static BOOL wq_dir_size_cancellable(NSString *dir, NSString *taskID, WQScanCance
                 [self.tableView reloadData];
             }
             [self offerPendingRestore];
+            if (self->_apps.count > 0 && !self->_scanning) {
+                [NSNotificationCenter.defaultCenter postNotificationName:@"WQAppsScanDidFinish" object:nil];
+            }
         });
     });
 }
@@ -1992,6 +1999,7 @@ static void WQAppScanWatch(WQScanCancellation *cancellation, NSUInteger lastSeri
             snapshot[@"complete"] = @(containers != nil);
             [self->_scanTask finish:snapshot generation:taskGeneration];
             [self offerPendingRestore];
+            [NSNotificationCenter.defaultCenter postNotificationName:@"WQAppsScanDidFinish" object:nil];
         });
     });
 }
