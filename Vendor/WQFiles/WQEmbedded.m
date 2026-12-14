@@ -83,8 +83,8 @@ static UIColor *wq_vini_accent(void)
     self.tableView.tintColor = wq_vini_accent();
     self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    self.tableView.separatorInset = UIEdgeInsetsMake(0, 76, 0, 16);
-    self.tableView.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0, 16, 0, 16);
+    self.tableView.separatorInset = UIEdgeInsetsMake(0, 84, 0, 16);
+    self.tableView.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0, 20, 0, 20);
     self.tableView.cellLayoutMarginsFollowReadableWidth = NO;
 }
 
@@ -93,9 +93,14 @@ static UIColor *wq_vini_accent(void)
     UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
     if ([cell.contentConfiguration isKindOfClass:[UIListContentConfiguration class]]) {
         UIListContentConfiguration *content = [(UIListContentConfiguration *)cell.contentConfiguration copy];
-        content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(10, 0, 10, 0);
-        content.imageToTextPadding = 12;
-        content.textToSecondaryTextVerticalPadding = 2;
+        content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(12, 0, 12, 0);
+        content.imageToTextPadding = 14;
+        content.textToSecondaryTextVerticalPadding = 3;
+        content.textProperties.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+        content.secondaryTextProperties.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+        content.imageProperties.maximumSize = CGSizeMake(42, 42);
+        content.imageProperties.reservedLayoutSize = CGSizeMake(42, 42);
+        content.imageProperties.cornerRadius = 10;
         cell.contentConfiguration = content;
     }
     return cell;
