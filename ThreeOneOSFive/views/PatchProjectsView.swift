@@ -394,6 +394,19 @@ private struct PatchProjectDetailView: View {
                         actionLabel("patch.apply", systemImage: "checkmark.shield.fill")
                     }
                     .disabled(isWorking)
+                    // iOS 26 anchors a confirmation dialog to the view that
+                    // carries it, so keep each one on its own button instead of
+                    // on the whole List (where it floated to odd places).
+                    .confirmationDialog(
+                        language.text("patch.apply_confirm_title"),
+                        isPresented: $showApplyConfirmation,
+                        titleVisibility: .visible
+                    ) {
+                        Button(language.text("patch.apply")) { apply() }
+                        Button(language.text("common.cancel"), role: .cancel) {}
+                    } message: {
+                        Text(language.text("patch.apply_confirm_message"))
+                    }
 
                     if receipt != nil {
                         Button(role: .destructive) {
@@ -402,6 +415,14 @@ private struct PatchProjectDetailView: View {
                             actionLabel("patch.restore", systemImage: "arrow.uturn.backward.circle")
                         }
                         .disabled(isWorking)
+                        .confirmationDialog(
+                            language.text("patch.restore_confirm_title"),
+                            isPresented: $showRestoreConfirmation,
+                            titleVisibility: .visible
+                        ) {
+                            Button(language.text("patch.restore"), role: .destructive) { restore() }
+                            Button(language.text("common.cancel"), role: .cancel) {}
+                        }
                     }
 
                     Button(action: prepareExport) {
@@ -440,24 +461,6 @@ private struct PatchProjectDetailView: View {
             PatchRuleEditorView(rule: rule) { updatedRule in
                 updateRule(updatedRule)
             }
-        }
-        .confirmationDialog(
-            language.text("patch.apply_confirm_title"),
-            isPresented: $showApplyConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button(language.text("patch.apply")) { apply() }
-            Button(language.text("common.cancel"), role: .cancel) {}
-        } message: {
-            Text(language.text("patch.apply_confirm_message"))
-        }
-        .confirmationDialog(
-            language.text("patch.restore_confirm_title"),
-            isPresented: $showRestoreConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button(language.text("patch.restore"), role: .destructive) { restore() }
-            Button(language.text("common.cancel"), role: .cancel) {}
         }
         .alert(item: $actionAlert) { alert in
             Alert(

@@ -84,6 +84,15 @@ enum ContainerStore {
         log("patch: MHA-C2 could not resolve \(bundleID), detail=\(detail)")
 
         if #available(iOS 26.0, *) {
+            // A cold start can inherit the "database not found" state an
+            // earlier launch left in memory/defaults, and then the WQFiles
+            // lookup below returns nothing until Files is pulled to refresh.
+            // Retry discovery the same way that refresh does, so a patch can
+            // resolve its targets right after the app is opened again.
+            if !wq_display_names_loaded() {
+                wq_enumerate_invalidate()
+                wq_display_names_reset_miss()
+            }
             wq_load_display_names()
             var matches: [String] = []
             for path in wq_ls_container_paths(nil) ?? [] {
