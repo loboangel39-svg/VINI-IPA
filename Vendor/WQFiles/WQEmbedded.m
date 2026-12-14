@@ -76,9 +76,29 @@ static UIColor *wq_vini_accent(void)
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    // Appearance only: keep WQFiles data/scan/protocol intact, but match VINI's
+    // cleaner grouped proportions and neutral background.
     self.tableView.tableHeaderView = nil;
     self.view.tintColor = wq_vini_accent();
     self.tableView.tintColor = wq_vini_accent();
+    self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.tableView.separatorInset = UIEdgeInsetsMake(0, 76, 0, 16);
+    self.tableView.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0, 16, 0, 16);
+    self.tableView.cellLayoutMarginsFollowReadableWidth = NO;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
+    if ([cell.contentConfiguration isKindOfClass:[UIListContentConfiguration class]]) {
+        UIListContentConfiguration *content = [(UIListContentConfiguration *)cell.contentConfiguration copy];
+        content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(10, 0, 10, 0);
+        content.imageToTextPadding = 12;
+        content.textToSecondaryTextVerticalPadding = 2;
+        cell.contentConfiguration = content;
+    }
+    return cell;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
