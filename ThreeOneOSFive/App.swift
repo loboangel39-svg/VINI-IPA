@@ -251,6 +251,7 @@ class AppState: ObservableObject {
     @Published var kernelExploitRunning = false
 
     private var autoRunAttempted = false
+    private var wqIdentityWarmUpStarted = false
 
     var kernelExploitApplicable: Bool {
         KernelExploit.isApplicable(
@@ -314,10 +315,31 @@ class AppState: ObservableObject {
                     exploitStatus = .success(method: "kexploit")
                     log("app: existing sandbox access is still active; skipping kernel exploit")
                 }
+                warmWQIdentityIfPossible()
             } else if exploitStatus.isSuccess {
                 exploitStatus = .notStarted
                 log("app: sandbox access is no longer active")
             }
+        }
+    }
+
+    /// Loads WQFiles' LaunchServices name/container database as soon as the
+    /// sandbox escape is active. Patches resolve a bundle ID to its container
+    /// through that database, so warming it here removes the dependency on the
+    /// Files tab having run its first scan after a cold start. This reloads a
+    /// remembered store only: it does not enumerate containers or ask for a
+    /// full scan. `ContainerStore.resolveAppContainerPath` still retries it on
+    /// demand if the warm-up could not run.
+    private func warmWQIdentityIfPossible() {
+        guard #available(iOS 26.0, *) else { return }
+        guard KernelExploit.hasSandboxAccess() else { return }
+        guard wq_worse_query_available() else { return }
+        guard !wqIdentityWarmUpStarted else { return }
+        wqIdentityWarmUpStarted = true
+        DispatchQueue.global(qos: .utility).async {
+            wq_display_names_reset_miss()
+            wq_load_display_names()
+            log("app: WQ identity warm-up loaded=\(wq_display_names_loaded())")
         }
     }
 
@@ -340,6 +362,7 @@ class AppState: ObservableObject {
                     } else {
                         log("app: kernel exploit success - kernel access active")
                     }
+                    self.warmWQIdentityIfPossible()
                 } else {
                     self.exploitStatus = .failed(method: "kexploit", code: -1)
                     log("app: kernel exploit failed - relaunch the app before retrying")
