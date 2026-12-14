@@ -44,6 +44,39 @@ UIViewController *WQIntegratedMakeViewController(void) {
     return [WQEmbeddedHost new];
 }
 
+// VINI's accent: a metallic monochrome, as in AppTheme.
+static UIColor *wq_vini_accent(void)
+{
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        if (traits.userInterfaceStyle == UIUserInterfaceStyleDark)
+            return [UIColor colorWithRed:0.91 green:0.91 blue:0.91 alpha:1.0];
+        return [UIColor colorWithRed:0.25 green:0.25 blue:0.25 alpha:1.0];
+    }];
+}
+
+// The Apps screen as VINI shows it: no WQ Files version strip, no WQ Files
+// credits footer, and VINI's accent instead of the WQ theme tint. The list,
+// its cells and its textures stay exactly as they are.
+@interface WQIntegratedAppsViewController : WQAppsViewController
+@end
+
+@implementation WQIntegratedAppsViewController
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    self.tableView.tableHeaderView = nil;
+    self.view.tintColor = wq_vini_accent();
+    self.tableView.tintColor = wq_vini_accent();
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
+{
+    return nil;
+}
+
+@end
+
 // The Apps list alone, hosted on its own navigation stack. The WQ Files start
 // screen is not shown and the bar stays hidden while the list is the root, so
 // the screen reads as part of the host app; a container's folders get the bar
@@ -52,6 +85,20 @@ UIViewController *WQIntegratedMakeViewController(void) {
 @end
 
 @implementation WQIntegratedAppsNavigationController
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    self.navigationBar.prefersLargeTitles = NO;
+    UINavigationBarAppearance *appearance = [UINavigationBarAppearance new];
+    [appearance configureWithDefaultBackground];
+    appearance.backgroundColor = [UIColor clearColor];
+    appearance.shadowColor = [UIColor clearColor];
+    self.navigationBar.standardAppearance = appearance;
+    self.navigationBar.scrollEdgeAppearance = appearance;
+    self.navigationBar.compactAppearance = appearance;
+    self.navigationBar.tintColor = wq_vini_accent();
+}
 
 - (void)navigationController:(UINavigationController *)navigationController
       willShowViewController:(UIViewController *)viewController
@@ -65,7 +112,7 @@ UIViewController *WQIntegratedMakeViewController(void) {
 
 UIViewController *WQIntegratedMakeAppsBrowser(void) {
     WQIntegratedInitialize();
-    WQAppsViewController *apps = [WQAppsViewController new];
+    WQIntegratedAppsViewController *apps = [WQIntegratedAppsViewController new];
     return [[WQIntegratedAppsNavigationController alloc] initWithRootViewController:apps];
 }
 

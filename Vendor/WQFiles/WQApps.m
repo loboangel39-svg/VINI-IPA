@@ -1738,6 +1738,10 @@ static BOOL wq_dir_size_cancellable(NSString *dir, NSString *taskID, WQScanCance
 
 - (void)refreshBackups
 {
+    // Appearance fires this on every visit. Without the guard, switching tabs
+    // quickly queued one full pass over every app's backups per visit, and the
+    // serial I/O queue fell behind the UI.
+    if (_refreshingBackups) return;
     _refreshingBackups = YES;
     NSArray<WQAppItem *> *apps = _apps;
     NSUInteger generation = _scanGeneration;
@@ -1745,8 +1749,8 @@ static BOOL wq_dir_size_cancellable(NSString *dir, NSString *taskID, WQScanCance
         NSMutableArray *lists = [NSMutableArray arrayWithCapacity:apps.count];
         for (WQAppItem *app in apps) [lists addObject:app.bundleID.length ? wq_app_backups(app.bundleID) : @[]];
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (generation != self->_scanGeneration || self->_scanning) return;
             self->_refreshingBackups = NO;
+            if (generation != self->_scanGeneration || self->_scanning) return;
             BOOL changed = NO;
             for (NSUInteger i = 0; i < apps.count; i++) {
                 if ([apps[i].backups isEqualToArray:lists[i]]) continue;
