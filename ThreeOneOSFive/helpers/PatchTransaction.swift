@@ -153,6 +153,7 @@ enum PatchTransaction {
                 relativePath: relativePath,
                 containerRoot: root
             )
+            ensureAccess(containerRoot: root, relativePath: relativePath, target: target)
             try validateDirectoryTarget(
                 target,
                 relativePath: relativePath,
@@ -179,6 +180,7 @@ enum PatchTransaction {
             guard targetKeys.insert(targetKey).inserted else {
                 throw PatchPackageError.duplicateTarget
             }
+            ensureAccess(containerRoot: root, relativePath: rule.relativePath, target: target)
             try validateFileTarget(
                 target,
                 relativePath: rule.relativePath,
@@ -613,6 +615,7 @@ enum PatchTransaction {
                 relativePath: record.relativePath,
                 containerRoot: root
             )
+            ensureAccess(containerRoot: root, relativePath: record.relativePath, target: target)
             try validateFileTarget(
                 target,
                 relativePath: record.relativePath,
@@ -672,6 +675,7 @@ enum PatchTransaction {
                 relativePath: directory.relativePath,
                 containerRoot: root
             )
+            ensureAccess(containerRoot: root, relativePath: directory.relativePath, target: target)
             if fileManager.fileExists(atPath: target.path) {
                 let values = try target.resourceValues(
                     forKeys: [.isDirectoryKey, .isSymbolicLinkKey]
@@ -834,6 +838,25 @@ enum PatchTransaction {
                 try fileManager.removeItem(at: target)
             }
         }
+    }
+
+    /// Grants sandbox tokens for a patch target path before FileManager/rename
+    /// touches it. After a cold start the container root may be resolvable but
+    /// inner subpaths may not have been granted yet (Files browsing grants them
+    /// implicitly). This makes apply/restore work without opening Files first.
+    private static func ensureAccess(containerRoot: URL, relativePath: String, target: URL) {
+        guard #available(iOS 26.0, *) else { return }
+        let rootPath = containerRoot.path
+        _ = wq_grant(rootPath)
+        let components = (try? PatchPathValidator.canonicalRelativePath(relativePath)
+            .split(separator: "/").map(String.init)) ?? []
+        var cursor = containerRoot
+        for component in components.dropLast() {
+            cursor.appendPathComponent(component, isDirectory: true)
+            _ = wq_grant(cursor.path)
+        }
+        _ = wq_grant(target.deletingLastPathComponent().path)
+        _ = wq_grant(target.path)
     }
 
     private static func validateFileTarget(
