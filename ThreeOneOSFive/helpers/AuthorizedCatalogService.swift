@@ -86,10 +86,31 @@ final class AuthorizedCatalogService: ObservableObject {
                 }
             }
 
-            let deduped = AppDataCatalogMerger.merge(identified: resolved, fallback: [], identifier: { $0.bundleID }, path: { $0.containerPath })
+            // Combine extra providers (MHA/MCM/LS API) so apps missed by WQ/metadata
+            // still appear, while dedupe prevents repeated bundle IDs/containers.
+            let apiApps = ContainerStore.installedAppsFromAPI().filter {
+                ContainerPresentationPolicy.shouldShow(bundleID: $0.bundleID)
+                    && ContainerStore.isApplicationContainerPath($0.containerPath)
+            }
+            let mcmApps = ContainerStore.installedAppsFromMCM().filter {
+                ContainerPresentationPolicy.shouldShow(bundleID: $0.bundleID)
+                    && ContainerStore.isApplicationContainerPath($0.containerPath)
+            }
+            let fallback = AppDataCatalogMerger.merge(
+                identified: apiApps,
+                fallback: mcmApps,
+                identifier: { $0.bundleID },
+                path: { $0.containerPath }
+            )
+            let deduped = AppDataCatalogMerger.merge(
+                identified: resolved,
+                fallback: fallback,
+                identifier: { $0.bundleID },
+                path: { $0.containerPath }
+            )
             var result = deduped.filter { ContainerPresentationPolicy.shouldShow(bundleID: $0.bundleID) }
             result.sort { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
-            log("catalog: resolved=\(result.count) unresolved=\(max(0, inventory.count - result.count)) token=\(requestToken.uuidString)")
+            log("catalog: resolved=\(result.count) unresolved=\(max(0, inventory.count - result.count)) api=\(apiApps.count) mcm=\(mcmApps.count) token=\(requestToken.uuidString)")
 
             DispatchQueue.main.async {
                 guard self.reloadToken == requestToken else { log("catalog: discarded token=\(requestToken.uuidString)"); return }
