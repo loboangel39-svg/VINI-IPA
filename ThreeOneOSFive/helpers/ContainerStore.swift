@@ -153,8 +153,12 @@ enum ContainerStore {
         _ = uuid
         var info = stat()
         errno = 0
-        let result = canonical.withCString { lstat($0, &info) }
-        guard result == 0 else {
+        // wq_stat asks for a sandbox token when a plain lstat is denied, the
+        // same request the Files scan makes for every container. The list
+        // restored from the scan journal right after a cold start looks fine
+        // but carries no process-local tokens, so without this a patch could
+        // not validate its target until Files was refreshed.
+        guard wq_stat(canonical, &info) else {
             let error = errno
             if error == ENOENT || error == ENOTDIR {
                 return .stale(canonical)
