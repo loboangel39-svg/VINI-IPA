@@ -1,90 +1,34 @@
-﻿import SwiftUI
+import SwiftUI
 import UIKit
 
 struct AppDataBrowserView: View {
     @Binding private var tabSession: FilesTabSession
-    @StateObject private var catalog = AuthorizedCatalogService.shared
-    @State private var searchText = ""
+    @StateObject private var browser = WQAppsBrowserHolder()
 
     init(tabSession: Binding<FilesTabSession>) {
         _tabSession = tabSession
     }
 
-    private var filteredApps: [InstalledApp] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return catalog.apps }
-        return catalog.apps.filter { app in
-            app.displayName.localizedCaseInsensitiveContains(query)
-                || app.bundleID.localizedCaseInsensitiveContains(query)
-        }
-    }
-
     var body: some View {
-        NavigationStack {
-            Group {
-                if catalog.isLoading && catalog.apps.isEmpty {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if filteredApps.isEmpty {
-                    emptyState
-                } else {
-                    List(filteredApps) { app in
-                        NavigationLink {
-                            FileBrowserView(
-                                containerPath: app.containerPath,
-                                title: app.displayName,
-                                bundleID: app.bundleID
-                            )
-                        } label: {
-                            appRow(app)
-                        }
-                    }
-                    .listStyle(.insetGrouped)
-                }
-            }
-            .navigationTitle("Files")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, prompt: "Buscar app")
-            .refreshable {
-                catalog.refresh(reason: "manual")
-            }
-            .onAppear {
-                catalog.ensureLoaded()
-            }
-        }
+        WQAppsBrowserView(controller: browser.controller)
+            .ignoresSafeArea()
     }
+}
 
-    private func appRow(_ app: InstalledApp) -> some View {
-        HStack(spacing: 12) {
-            BrowserAppIcon(app: app)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(app.displayName)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(app.bundleID)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 2)
-    }
+/// Keeps one Apps browser for the life of the Files tab. Rebuilding it on
+/// every tab switch restarted its scan and piled work on its I/O queue,
+/// which is what made quick switching feel frozen.
+private final class WQAppsBrowserHolder: ObservableObject {
+    let controller: UIViewController = WQIntegratedMakeAppsBrowser()
+}
 
-    private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "folder")
-                .font(.system(size: AppTheme.emptyIconSize, weight: .light))
-                .foregroundStyle(.secondary)
-            Text(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                 ? "No se encontraron apps"
-                 : "Sin resultados")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+private struct WQAppsBrowserView: UIViewControllerRepresentable {
+    let controller: UIViewController
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        return controller
     }
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
 }
 
 struct BrowserAppIcon: View {
