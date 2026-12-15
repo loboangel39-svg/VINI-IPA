@@ -217,9 +217,9 @@ struct PatchProjectsView: View {
     private var primaryButtonTitle: String {
         switch batchAction {
         case .restore:
-            return language.text("patch.restore")
+            return language.rawValue.lowercased().hasPrefix("es") ? "Restaurar" : "Restore"
         case .apply, .mixed, .none:
-            return language.text("patch.apply")
+            return language.rawValue.lowercased().hasPrefix("es") ? "Aplicar" : "Apply"
         }
     }
 

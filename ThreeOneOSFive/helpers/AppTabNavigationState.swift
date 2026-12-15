@@ -18,8 +18,8 @@ struct FeatureVisibility: Equatable {
     let configEnabled: Bool
 
     init(
-        messagesEnabled: Bool = true,
-        configEnabled: Bool = true
+        messagesEnabled: Bool = false,
+        configEnabled: Bool = false
     ) {
         self.messagesEnabled = messagesEnabled
         self.configEnabled = configEnabled
