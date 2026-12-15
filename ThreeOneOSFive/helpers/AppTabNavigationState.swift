@@ -35,7 +35,9 @@ struct FeatureVisibility: Equatable {
             return messagesEnabled
         case .config:
             return configEnabled
-        case .home, .files, .patches:
+        case .files:
+            return false
+        case .home, .patches:
             return true
         }
     }
