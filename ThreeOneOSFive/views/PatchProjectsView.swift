@@ -1,4 +1,4 @@
-import SwiftUI
+﻿import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
@@ -15,6 +15,11 @@ struct PatchProjectsView: View {
     @State private var showCreate = false
     @State private var showImporter = false
     @State private var searchText = ""
+    @State private var selectedIDs = Set<UUID>()
+    @State private var isWorking = false
+    @State private var actionAlert: PatchStoreAlert?
+    @State private var pendingRestoreItems: [PatchLibraryItem] = []
+    @State private var showRestoreOverwriteConfirmation = false
 
     private var filteredItems: [PatchLibraryItem] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -38,12 +43,29 @@ struct PatchProjectsView: View {
         }
     }
 
-    init() {
-#if targetEnvironment(simulator)
-        _showCreate = State(
-            initialValue: ProcessInfo.processInfo.arguments.contains("--simulate-patch-editor")
-        )
-#endif
+    private var selectedItems: [PatchLibraryItem] {
+        store.items.filter { selectedIDs.contains($0.id) }
+    }
+
+    private enum BatchAction {
+        case apply
+        case restore
+        case mixed
+        case none
+    }
+
+    private var batchAction: BatchAction {
+        let items = selectedItems
+        guard !items.isEmpty else { return .none }
+        var appliedCount = 0
+        for item in items {
+            if DevicePatchService.latestReceipt(projectID: item.id) != nil {
+                appliedCount += 1
+            }
+        }
+        if appliedCount == 0 { return .apply }
+        if appliedCount == items.count { return .restore }
+        return .mixed
     }
 
     var body: some View {
@@ -67,6 +89,8 @@ struct PatchProjectsView: View {
                             itemRow(item)
                         }
                         .onDelete { offsets in
+                            let ids = offsets.map { filteredItems[$0].id }
+                            ids.forEach { selectedIDs.remove($0) }
                             offsets.map { filteredItems[$0] }.forEach(store.delete)
                         }
                     }
@@ -74,6 +98,8 @@ struct PatchProjectsView: View {
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
                 .background(AppTheme.pageBackground)
+
+                bottomActionBar
             }
             .navigationTitle(language.text("patch.title"))
             .navigationBarTitleDisplayMode(.inline)
@@ -91,13 +117,13 @@ struct PatchProjectsView: View {
                             Label(language.text("patch.import"), systemImage: "square.and.arrow.down")
                         }
                     } label: {
-                        if store.isBusy {
+                        if store.isBusy || isWorking {
                             ProgressView()
                         } else {
                             Image(systemName: "plus")
                         }
                     }
-                    .disabled(store.isBusy)
+                    .disabled(store.isBusy || isWorking)
                     .accessibilityLabel(language.text("patch.add"))
                 }
             }
@@ -146,52 +172,165 @@ struct PatchProjectsView: View {
                     dismissButton: .default(Text(language.text("common.ok")))
                 )
             }
+            .alert(item: $actionAlert) { alert in
+                Alert(
+                    title: Text(language.text(alert.titleKey)),
+                    message: Text(alert.message(language: language)),
+                    dismissButton: .default(Text(language.text("common.ok")))
+                )
+            }
+            .confirmationDialog(
+                language.text("patch.restore_confirm_title"),
+                isPresented: $showRestoreOverwriteConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button(language.text("patch.restore"), role: .destructive) {
+                    restoreSelected(items: pendingRestoreItems, allowChangedTargets: true)
+                }
+                Button(language.text("common.cancel"), role: .cancel) {
+                    pendingRestoreItems = []
+                }
+            } message: {
+                Text(language.text("patch.restore_confirm_message"))
+            }
             .onAppear(perform: consumeExternalImport)
-            .onChange(of: draftCoordinator.importRequest?.id) { _ in
+            .onChange(of: draftCoordinator.pendingExternalURL) { _ in
                 consumeExternalImport()
+            }
+            .onChange(of: store.items.map(\.id)) { _ in
+                let valid = Set(store.items.map(\.id))
+                selectedIDs = selectedIDs.intersection(valid)
             }
         }
     }
 
     private func consumeExternalImport() {
-        guard let request = draftCoordinator.importRequest else { return }
-        draftCoordinator.clearImport()
-        store.importPackage(from: request.source)
+        guard let url = draftCoordinator.consumeExternalImport() else { return }
+        store.importPackage(at: url)
     }
 
-    @ViewBuilder
-    private func itemRow(_ item: PatchLibraryItem) -> some View {
-        if item.isLocked {
-            Button { store.requestUnlock(for: item) } label: {
-                PatchProjectRow(item: item, language: language)
+    private var bottomActionBar: some View {
+        VStack(spacing: 0) {
+            Divider()
+            Button(action: handlePrimaryAction) {
+                HStack(spacing: 10) {
+                    if isWorking {
+                        ProgressView()
+                            .tint(.white)
+                    }
+                    Text(primaryButtonTitle)
+                        .font(.headline.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
             }
             .buttonStyle(.plain)
-        } else {
-            NavigationLink {
-                PatchProjectDetailView(store: store, projectID: item.id)
-            } label: {
-                PatchProjectRow(item: item, language: language)
+            .foregroundStyle(.white)
+            .background(primaryButtonColor)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
+            .disabled(isWorking || !canRunPrimaryAction)
+            .opacity((isWorking || !canRunPrimaryAction) ? 0.55 : 1)
+        }
+        .background(.ultraThinMaterial)
+    }
+
+    private var primaryButtonTitle: String {
+        switch batchAction {
+        case .restore:
+            return language.text("patch.restore")
+        case .apply, .mixed, .none:
+            return language.text("patch.apply")
+        }
+    }
+
+    private var primaryButtonColor: Color {
+        switch batchAction {
+        case .restore:
+            return .red
+        case .apply, .mixed, .none:
+            return .green
+        }
+    }
+
+    private var canRunPrimaryAction: Bool {
+        switch batchAction {
+        case .apply, .restore:
+            return !selectedItems.isEmpty
+        case .mixed, .none:
+            return false
+        }
+    }
+
+    private func itemRow(_ item: PatchLibraryItem) -> some View {
+        let selected = selectedIDs.contains(item.id)
+        let isApplied = DevicePatchService.latestReceipt(projectID: item.id) != nil
+        return Button {
+            if item.project == nil {
+                store.requestUnlock(for: item)
+            } else {
+                if selected { selectedIDs.remove(item.id) } else { selectedIDs.insert(item.id) }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                selectionIndicator(selected: selected, locked: item.project == nil)
+                PatchProjectRow(item: item, isApplied: isApplied)
+            }
+            .padding(.vertical, 6)
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(selected ? Color.green.opacity(0.12) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(selected ? Color.green.opacity(0.45) : Color.clear, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
+        .listRowBackground(Color.clear)
+    }
+
+    private func selectionIndicator(selected: Bool, locked: Bool) -> some View {
+        ZStack {
+            Circle()
+                .stroke(selected ? Color.green : Color.secondary.opacity(0.35), lineWidth: 1.5)
+                .frame(width: 22, height: 22)
+            if locked {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            } else if selected {
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: 12, height: 12)
             }
         }
+        .frame(width: 24, height: 24)
+        .accessibilityHidden(true)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "shippingbox")
+        VStack(spacing: 10) {
+            Image(systemName: "doc.badge.plus")
                 .font(.system(size: AppTheme.emptyIconSize, weight: .light))
                 .foregroundStyle(AppTheme.accent)
             Text(language.text("patch.empty_title"))
-                .font(.headline)
+                .font(.subheadline.weight(.medium))
             Text(language.text("patch.empty_message"))
-                .font(.subheadline)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button(language.text("patch.new")) { showCreate = true }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .padding(.horizontal, 20)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 64)
+        .padding(.vertical, 44)
+        .listRowBackground(Color.clear)
     }
 
     private var searchEmptyState: some View {
@@ -200,439 +339,192 @@ struct PatchProjectsView: View {
                 .font(.system(size: AppTheme.emptyIconSize, weight: .light))
                 .foregroundStyle(.secondary)
             Text(language.text("patch.search_empty"))
-                .font(.headline)
+                .font(.subheadline.weight(.medium))
             Text(language.text("patch.search_empty_message"))
-                .font(.subheadline)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .padding(.horizontal, 20)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 64)
+        .padding(.vertical, 44)
+        .listRowBackground(Color.clear)
+    }
+
+    private func handlePrimaryAction() {
+        let items = selectedItems
+        guard !items.isEmpty, !isWorking else { return }
+        switch batchAction {
+        case .apply:
+            applySelected(items: items)
+        case .restore:
+            prepareRestore(items: items)
+        case .mixed, .none:
+            break
+        }
+    }
+
+    private func applySelected(items: [PatchLibraryItem]) {
+        isWorking = true
+        Task.detached(priority: .userInitiated) {
+            var failures: [String] = []
+            var successCount = 0
+            for item in items {
+                guard let baseProject = item.project else { continue }
+                do {
+                    let project = item.summary.schemaVersion >= 2
+                        ? try PatchProjectLibrary.synchronizeWorkspace(item: item)
+                        : baseProject
+                    _ = try DevicePatchService.apply(project: project)
+                    successCount += 1
+                } catch let error as PatchPackageError {
+                    failures.append(item.project?.name ?? item.packageURL.lastPathComponent)
+                    _ = error
+                } catch {
+                    failures.append(item.project?.name ?? item.packageURL.lastPathComponent)
+                }
+            }
+            await MainActor.run {
+                store.reload()
+                isWorking = false
+                if failures.isEmpty {
+                    actionAlert = PatchStoreAlert(titleKey: "common.done", messageKey: "patch.applied_message")
+                } else {
+                    actionAlert = PatchStoreAlert(
+                        titleKey: "common.failed",
+                        messageKey: "patch.error.apply"
+                    )
+                }
+            }
+        }
+    }
+
+    private func prepareRestore(items: [PatchLibraryItem]) {
+        isWorking = true
+        Task.detached(priority: .userInitiated) {
+            var needsOverwriteConfirmation = false
+            for item in items {
+                guard let receipt = DevicePatchService.latestReceipt(projectID: item.id) else { continue }
+                do {
+                    let inspection = try DevicePatchService.inspectRestore(receipt: receipt)
+                    if !inspection.changedTargets.isEmpty {
+                        needsOverwriteConfirmation = true
+                        break
+                    }
+                } catch {
+                    // If inspection fails, proceed to restore and let it report the real error.
+                }
+            }
+            await MainActor.run {
+                isWorking = false
+                if needsOverwriteConfirmation {
+                    pendingRestoreItems = items
+                    showRestoreOverwriteConfirmation = true
+                } else {
+                    restoreSelected(items: items, allowChangedTargets: false)
+                }
+            }
+        }
+    }
+
+    private func restoreSelected(items: [PatchLibraryItem], allowChangedTargets: Bool) {
+        isWorking = true
+        Task.detached(priority: .userInitiated) {
+            var failures = 0
+            var successCount = 0
+            for item in items {
+                guard let receipt = DevicePatchService.latestReceipt(projectID: item.id) else { continue }
+                do {
+                    try DevicePatchService.restore(receipt: receipt, allowChangedTargets: allowChangedTargets)
+                    successCount += 1
+                } catch {
+                    failures += 1
+                }
+            }
+            await MainActor.run {
+                pendingRestoreItems = []
+                store.reload()
+                isWorking = false
+                if failures == 0 {
+                    actionAlert = PatchStoreAlert(titleKey: "common.done", messageKey: "patch.restored_message")
+                } else {
+                    actionAlert = PatchStoreAlert(
+                        titleKey: "common.failed",
+                        messageKey: "patch.error.restore"
+                    )
+                }
+            }
+        }
     }
 }
 
 private struct PatchProjectRow: View {
+    @Environment(\.appLanguage) private var language
     let item: PatchLibraryItem
-    let language: AppLanguage
+    let isApplied: Bool
 
     var body: some View {
         HStack(spacing: 12) {
             AppRowIcon(systemName: item.isLocked ? "lock.doc.fill" : "shippingbox.fill")
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.project?.name ?? language.text("patch.locked_project"))
-                    .font(.body.weight(.semibold))
+                    .font(.headline)
                     .foregroundStyle(.primary)
                 Text(item.isLocked
-                     ? language.text("patch.tap_to_unlock")
-                     : language.text(
-                        item.summary.schemaVersion >= 2 ? "patch.workspace_items_count" : "patch.rules_count",
-                        Int64((item.project?.rules.count ?? 0) + (item.project?.directories.count ?? 0))
-                     ))
+                     ? language.text("patch.locked_message")
+                     : item.project?.allBundleIdentifiers.joined(separator: ", ") ?? "")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
-            Spacer()
-            if item.summary.isPasswordProtected {
-                Image(systemName: "key.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel(language.text("patch.password_protected"))
+            Spacer(minLength: 8)
+            if item.project != nil {
+                Circle()
+                    .fill(isApplied ? Color.red : Color.green)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 4)
     }
 }
 
 private struct PatchUnlockView: View {
     @Environment(\.appLanguage) private var language
-    @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: PatchProjectStore
     @State private var password = ""
 
     var body: some View {
         NavigationStack {
             Form {
+                SecureField(language.text("patch.password"), text: $password)
+                    .textContentType(.password)
+                if let errorKey = store.unlockErrorKey {
+                    Text(language.text(errorKey))
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
                 Section {
-                    SecureField(language.text("patch.password"), text: $password)
-                        .textContentType(.password)
-                        .submitLabel(.done)
-                        .onSubmit(unlock)
-                        .onChange(of: password) { _ in
-                            store.clearUnlockError()
-                        }
-                    if let errorKey = store.unlockErrorKey {
-                        Text(language.text(errorKey))
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                    }
-                } footer: {
                     Text(language.text("patch.password_once_message"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             .navigationTitle(language.text("patch.unlock"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(language.text("common.cancel")) { dismiss() }
+                    Button(language.text("common.cancel")) { store.cancelUnlock() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(language.text("patch.unlock"), action: unlock)
-                        .disabled(password.isEmpty || store.isBusy)
+                    Button(language.text("patch.unlock")) { unlock() }
+                        .disabled(password.isEmpty)
                 }
             }
         }
     }
 
     private func unlock() {
-        guard !password.isEmpty else { return }
         store.unlock(password: password)
+        password = ""
     }
-}
-
-private struct PatchProjectDetailView: View {
-    @Environment(\.appLanguage) private var language
-    @ObservedObject var store: PatchProjectStore
-    let projectID: UUID
-    @State private var showEditor = false
-    @State private var editingRule: PatchRule?
-    @State private var showApplyConfirmation = false
-    @State private var showRestoreConfirmation = false
-    @State private var isWorking = false
-    @State private var actionAlert: PatchStoreAlert?
-    @State private var shareRequest: PatchShareRequest?
-
-    private var item: PatchLibraryItem? {
-        store.items.first(where: { $0.id == projectID })
-    }
-
-    private var receipt: PatchTransactionReceipt? {
-        DevicePatchService.latestReceipt(projectID: projectID)
-    }
-
-    private var isWorkspaceProject: Bool {
-        (item?.summary.schemaVersion ?? 1) >= 2
-    }
-
-    var body: some View {
-        List {
-            if let item, let project = item.project {
-                if isWorkspaceProject {
-                    Section {
-                        ForEach(project.allBundleIdentifiers, id: \.self) { bundleID in
-                            Label {
-                                Text(bundleID)
-                                    .font(.subheadline.monospaced())
-                            } icon: {
-                                Image(systemName: "app.dashed")
-                                    .foregroundStyle(AppTheme.accent)
-                            }
-                        }
-                        LabeledContent(language.text("patch.files")) {
-                            Text("\(project.rules.count)")
-                        }
-                        LabeledContent(language.text("patch.folders")) {
-                            Text("\(project.directories.count)")
-                        }
-                        if let workspaceURL = item.workspaceURL {
-                            NavigationLink {
-                                FileBrowserView(
-                                    containerPath: workspaceURL.path,
-                                    title: project.name,
-                                    bundleID: nil
-                                )
-                            } label: {
-                                Label(
-                                    language.text("patch.open_workspace"),
-                                    systemImage: "folder"
-                                )
-                            }
-                        }
-                    } header: {
-                        Text(language.text("patch.workspace"))
-                    } footer: {
-                        Text(language.text("patch.workspace_detail_footer"))
-                    }
-                } else {
-                    Section {
-                        ForEach(project.rules) { rule in
-                            Button {
-                                editingRule = rule
-                            } label: {
-                                HStack(spacing: 10) {
-                                    ruleSummary(rule)
-                                    Spacer(minLength: 8)
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.tertiary)
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityHint(language.text("patch.edit_rule_hint"))
-                        }
-                    } header: {
-                        Text(language.text("patch.rules"))
-                    } footer: {
-                        Text(language.text("patch.legacy_footer"))
-                    }
-                }
-
-                Section(language.text("patch.password")) {
-                    HStack(spacing: 12) {
-                        Image(systemName: item.summary.isPasswordProtected ? "lock.fill" : "lock.open")
-                            .foregroundStyle(AppTheme.accent)
-                            .frame(width: 24)
-                        Text(language.text(item.summary.isPasswordProtected
-                            ? "patch.password_locked"
-                            : "patch.no_password"))
-                            .font(.subheadline)
-                    }
-                }
-
-                Section {
-                    Button {
-                        showApplyConfirmation = true
-                    } label: {
-                        actionLabel("patch.apply", systemImage: "checkmark.shield.fill")
-                    }
-                    .disabled(isWorking)
-                    // iOS 26 anchors a confirmation dialog to the view that
-                    // carries it, so keep each one on its own button instead of
-                    // on the whole List (where it floated to odd places).
-                    .confirmationDialog(
-                        language.text("patch.apply_confirm_title"),
-                        isPresented: $showApplyConfirmation,
-                        titleVisibility: .visible
-                    ) {
-                        Button(language.text("patch.apply")) { apply() }
-                        Button(language.text("common.cancel"), role: .cancel) {}
-                    } message: {
-                        Text(language.text("patch.apply_confirm_message"))
-                    }
-
-                    if receipt != nil {
-                        Button(role: .destructive) {
-                            showRestoreConfirmation = true
-                        } label: {
-                            actionLabel("patch.restore", systemImage: "arrow.uturn.backward.circle")
-                        }
-                        .disabled(isWorking)
-                        .confirmationDialog(
-                            language.text("patch.restore_confirm_title"),
-                            isPresented: $showRestoreConfirmation,
-                            titleVisibility: .visible
-                        ) {
-                            Button(language.text("patch.restore"), role: .destructive) { restore() }
-                            Button(language.text("common.cancel"), role: .cancel) {}
-                        }
-                    }
-
-                    Button(action: prepareExport) {
-                        actionLabel("patch.export", systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(isWorking)
-                } footer: {
-                    Text(language.text("patch.apply_footer"))
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(AppTheme.pageBackground)
-        .navigationTitle(item?.project?.name ?? language.text("patch.title"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                if isWorking {
-                    ProgressView()
-                } else if !isWorkspaceProject {
-                    Button(language.text("patch.edit")) { showEditor = true }
-                        .disabled(item?.project == nil)
-                }
-            }
-        }
-        .sheet(isPresented: $showEditor) {
-            if let item, let project = item.project {
-                PatchProjectEditorView(
-                    existingProject: project,
-                    passwordIsProtected: item.summary.isPasswordProtected
-                ) { updatedProject, _ in
-                    store.update(project: updatedProject)
-                }
-            }
-        }
-        .sheet(item: $editingRule) { rule in
-            PatchRuleEditorView(rule: rule) { updatedRule in
-                updateRule(updatedRule)
-            }
-        }
-        .alert(item: $actionAlert) { alert in
-            Alert(
-                title: Text(language.text(alert.titleKey)),
-                message: Text(alert.message(language: language)),
-                dismissButton: .default(Text(language.text("common.ok")))
-            )
-        }
-        .sheet(item: $shareRequest) { request in
-            PatchActivityView(items: [request.url])
-                .ignoresSafeArea()
-        }
-    }
-
-    private func actionLabel(_ key: String, systemImage: String) -> some View {
-        Label(language.text(key), systemImage: systemImage)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func ruleSummary(_ rule: PatchRule) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(rule.bundleID)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-            Text(rule.relativePath)
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-            Label(rule.replacementFilename, systemImage: "arrow.triangle.2.circlepath")
-                .font(.caption)
-                .foregroundStyle(AppTheme.accent)
-        }
-        .padding(.vertical, 3)
-    }
-
-    private func updateRule(_ updatedRule: PatchRule) {
-        guard var project = item?.project,
-              let index = project.rules.firstIndex(where: { $0.id == updatedRule.id }) else {
-            return
-        }
-        project.rules[index] = updatedRule
-        project.updatedAt = Date()
-        do {
-            try PatchPackageCodec.validate(project)
-            store.update(project: project)
-        } catch let error as PatchPackageError {
-            actionAlert = PatchStoreAlert(
-                titleKey: "common.failed",
-                messageKey: error.localizationKey,
-                messageArgument: error.localizationArgument
-            )
-        } catch {
-            actionAlert = PatchStoreAlert(
-                titleKey: "common.failed",
-                messageKey: "patch.error.invalid_project"
-            )
-        }
-    }
-
-    private func apply() {
-        guard let item, let baseProject = item.project else { return }
-        isWorking = true
-        Task.detached(priority: .userInitiated) {
-            do {
-                let project = item.summary.schemaVersion >= 2
-                    ? try PatchProjectLibrary.synchronizeWorkspace(item: item)
-                    : baseProject
-                _ = try DevicePatchService.apply(project: project)
-                await MainActor.run {
-                    store.reload()
-                    isWorking = false
-                    actionAlert = PatchStoreAlert(titleKey: "common.done", messageKey: "patch.applied_message")
-                }
-            } catch let error as PatchPackageError {
-                await MainActor.run {
-                    isWorking = false
-                    actionAlert = PatchStoreAlert(
-                        titleKey: "common.failed",
-                        messageKey: error.localizationKey,
-                        messageArgument: error.localizationArgument
-                    )
-                }
-            } catch {
-                await MainActor.run {
-                    isWorking = false
-                    actionAlert = PatchStoreAlert(titleKey: "common.failed", messageKey: "patch.error.apply")
-                }
-            }
-        }
-    }
-
-    private func prepareExport() {
-        guard let item else { return }
-        isWorking = true
-        Task.detached(priority: .userInitiated) {
-            do {
-                if item.summary.schemaVersion >= 2 {
-                    _ = try PatchProjectLibrary.synchronizeWorkspace(item: item)
-                }
-                await MainActor.run {
-                    store.reload()
-                    isWorking = false
-                    shareRequest = PatchShareRequest(url: item.packageURL)
-                }
-            } catch let error as PatchPackageError {
-                await MainActor.run {
-                    isWorking = false
-                    actionAlert = PatchStoreAlert(
-                        titleKey: "common.failed",
-                        messageKey: error.localizationKey,
-                        messageArgument: error.localizationArgument
-                    )
-                }
-            } catch {
-                await MainActor.run {
-                    isWorking = false
-                    actionAlert = PatchStoreAlert(
-                        titleKey: "common.failed",
-                        messageKey: "patch.error.invalid_project"
-                    )
-                }
-            }
-        }
-    }
-
-    private func restore() {
-        guard let receipt else { return }
-        isWorking = true
-        Task.detached(priority: .userInitiated) {
-            do {
-                try DevicePatchService.restore(receipt: receipt)
-                await MainActor.run {
-                    isWorking = false
-                    actionAlert = PatchStoreAlert(titleKey: "common.done", messageKey: "patch.restored_message")
-                }
-            } catch let error as PatchPackageError {
-                await MainActor.run {
-                    isWorking = false
-                    actionAlert = PatchStoreAlert(
-                        titleKey: "common.failed",
-                        messageKey: error.localizationKey,
-                        messageArgument: error.localizationArgument
-                    )
-                }
-            } catch {
-                await MainActor.run {
-                    isWorking = false
-                    actionAlert = PatchStoreAlert(titleKey: "common.failed", messageKey: "patch.error.restore")
-                }
-            }
-        }
-    }
-}
-
-private struct PatchShareRequest: Identifiable {
-    let id = UUID()
-    let url: URL
-}
-
-private struct PatchActivityView: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-
-    func updateUIViewController(
-        _ uiViewController: UIActivityViewController,
-        context: Context
-    ) {}
 }
