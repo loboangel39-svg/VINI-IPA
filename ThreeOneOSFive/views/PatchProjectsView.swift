@@ -251,21 +251,24 @@ struct PatchProjectsView: View {
                 if selected { selectedIDs.remove(item.id) } else { selectedIDs.insert(item.id) }
             }
         } label: {
-            HStack(spacing: 12) {
-                PatchProjectRow(item: item, isApplied: isApplied)
-                Spacer(minLength: 8)
-                if item.project == nil {
-                    Image(systemName: "lock.fill")
-                        .foregroundStyle(.secondary)
-                } else {
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 20, weight: .regular))
-                        .foregroundStyle(selected ? Color.green : Color.secondary.opacity(0.45))
-                }
-            }
-            .contentShape(Rectangle())
+            PatchProjectRow(item: item, isApplied: isApplied, selected: selected)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 10)
+                .padding(.horizontal, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(selected ? Color.green.opacity(0.12) : Color(uiColor: .secondarySystemGroupedBackground))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(selected ? Color.green.opacity(0.35) : Color.clear, lineWidth: 1)
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     private var emptyState: some View {
@@ -361,6 +364,14 @@ private struct PatchProjectRow: View {
     @Environment(\.appLanguage) private var language
     let item: PatchLibraryItem
     let isApplied: Bool
+    let selected: Bool
+
+    private var statusText: String {
+        if language.code.lowercased().hasPrefix("es") {
+            return isApplied ? "Aplicado" : "Disponible"
+        }
+        return isApplied ? "Applied" : "Available"
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -378,10 +389,11 @@ private struct PatchProjectRow: View {
             }
             Spacer(minLength: 8)
             if item.project != nil {
-                Circle()
-                    .fill(isApplied ? Color.red : Color.green)
-                    .frame(width: 8, height: 8)
-                    .accessibilityHidden(true)
+                Text(statusText)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isApplied ? Color.green : Color.secondary)
+            } else if selected {
+                Color.clear.frame(width: 1, height: 1)
             }
         }
     }
