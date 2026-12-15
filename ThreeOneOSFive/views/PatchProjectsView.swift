@@ -17,9 +17,6 @@ struct PatchProjectsView: View {
     @State private var searchText = ""
     @State private var selectedIDs = Set<UUID>()
     @State private var isWorking = false
-    @State private var actionAlert: PatchStoreAlert?
-    @State private var pendingRestoreItems: [PatchLibraryItem] = []
-    @State private var showRestoreOverwriteConfirmation = false
 
     private var filteredItems: [PatchLibraryItem] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -172,27 +169,6 @@ struct PatchProjectsView: View {
                     dismissButton: .default(Text(language.text("common.ok")))
                 )
             }
-            .alert(item: $actionAlert) { alert in
-                Alert(
-                    title: Text(language.text(alert.titleKey)),
-                    message: Text(alert.message(language: language)),
-                    dismissButton: .default(Text(language.text("common.ok")))
-                )
-            }
-            .confirmationDialog(
-                language.text("patch.restore_confirm_title"),
-                isPresented: $showRestoreOverwriteConfirmation,
-                titleVisibility: .visible
-            ) {
-                Button(language.text("patch.restore"), role: .destructive) {
-                    restoreSelected(items: pendingRestoreItems, allowChangedTargets: true)
-                }
-                Button(language.text("common.cancel"), role: .cancel) {
-                    pendingRestoreItems = []
-                }
-            } message: {
-                Text(language.text("patch.restore_confirm_message"))
-            }
             .onAppear(perform: consumeExternalImport)
             .onChange(of: draftCoordinator.importRequest?.id) { _ in
                 consumeExternalImport()
@@ -276,44 +252,20 @@ struct PatchProjectsView: View {
             }
         } label: {
             HStack(spacing: 12) {
-                selectionIndicator(selected: selected, locked: item.project == nil)
                 PatchProjectRow(item: item, isApplied: isApplied)
+                Spacer(minLength: 8)
+                if item.project == nil {
+                    Image(systemName: "lock.fill")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(selected ? Color.green : Color.secondary.opacity(0.45))
+                }
             }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(selected ? Color.green.opacity(0.12) : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(selected ? Color.green.opacity(0.45) : Color.clear, lineWidth: 1)
-            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
-        .listRowBackground(Color.clear)
-    }
-
-    private func selectionIndicator(selected: Bool, locked: Bool) -> some View {
-        ZStack {
-            Circle()
-                .stroke(selected ? Color.green : Color.secondary.opacity(0.35), lineWidth: 1.5)
-                .frame(width: 22, height: 22)
-            if locked {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            } else if selected {
-                Circle()
-                    .fill(Color.green)
-                    .frame(width: 12, height: 12)
-            }
-        }
-        .frame(width: 24, height: 24)
-        .accessibilityHidden(true)
     }
 
     private var emptyState: some View {
@@ -359,7 +311,7 @@ struct PatchProjectsView: View {
         case .apply:
             applySelected(items: items)
         case .restore:
-            prepareRestore(items: items)
+            restoreSelected(items: items)
         case .mixed, .none:
             break
         }
@@ -368,8 +320,6 @@ struct PatchProjectsView: View {
     private func applySelected(items: [PatchLibraryItem]) {
         isWorking = true
         Task.detached(priority: .userInitiated) {
-            var failures: [String] = []
-            var successCount = 0
             for item in items {
                 guard let baseProject = item.project else { continue }
                 do {
@@ -377,83 +327,31 @@ struct PatchProjectsView: View {
                         ? try PatchProjectLibrary.synchronizeWorkspace(item: item)
                         : baseProject
                     _ = try DevicePatchService.apply(project: project)
-                    successCount += 1
-                } catch let error as PatchPackageError {
-                    failures.append(item.project?.name ?? item.packageURL.lastPathComponent)
-                    _ = error
                 } catch {
-                    failures.append(item.project?.name ?? item.packageURL.lastPathComponent)
+                    // No confirmation message; button state reflects real receipts.
                 }
             }
             await MainActor.run {
                 store.reload()
                 isWorking = false
-                if failures.isEmpty {
-                    actionAlert = PatchStoreAlert(titleKey: "common.done", messageKey: "patch.applied_message")
-                } else {
-                    actionAlert = PatchStoreAlert(
-                        titleKey: "common.failed",
-                        messageKey: "patch.error.apply"
-                    )
-                }
             }
         }
     }
 
-    private func prepareRestore(items: [PatchLibraryItem]) {
+    private func restoreSelected(items: [PatchLibraryItem]) {
         isWorking = true
         Task.detached(priority: .userInitiated) {
-            var needsOverwriteConfirmation = false
             for item in items {
                 guard let receipt = DevicePatchService.latestReceipt(projectID: item.id) else { continue }
                 do {
-                    let inspection = try DevicePatchService.inspectRestore(receipt: receipt)
-                    if !inspection.changedTargets.isEmpty {
-                        needsOverwriteConfirmation = true
-                        break
-                    }
+                    try DevicePatchService.restore(receipt: receipt, allowChangedTargets: true)
                 } catch {
-                    // If inspection fails, proceed to restore and let it report the real error.
+                    // No confirmation message; button state reflects real receipts.
                 }
             }
             await MainActor.run {
-                isWorking = false
-                if needsOverwriteConfirmation {
-                    pendingRestoreItems = items
-                    showRestoreOverwriteConfirmation = true
-                } else {
-                    restoreSelected(items: items, allowChangedTargets: false)
-                }
-            }
-        }
-    }
-
-    private func restoreSelected(items: [PatchLibraryItem], allowChangedTargets: Bool) {
-        isWorking = true
-        Task.detached(priority: .userInitiated) {
-            var failures = 0
-            var successCount = 0
-            for item in items {
-                guard let receipt = DevicePatchService.latestReceipt(projectID: item.id) else { continue }
-                do {
-                    try DevicePatchService.restore(receipt: receipt, allowChangedTargets: allowChangedTargets)
-                    successCount += 1
-                } catch {
-                    failures += 1
-                }
-            }
-            await MainActor.run {
-                pendingRestoreItems = []
                 store.reload()
                 isWorking = false
-                if failures == 0 {
-                    actionAlert = PatchStoreAlert(titleKey: "common.done", messageKey: "patch.restored_message")
-                } else {
-                    actionAlert = PatchStoreAlert(
-                        titleKey: "common.failed",
-                        messageKey: "patch.error.restore"
-                    )
-                }
             }
         }
     }
