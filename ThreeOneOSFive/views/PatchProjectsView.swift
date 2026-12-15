@@ -367,7 +367,7 @@ private struct PatchProjectRow: View {
     let selected: Bool
 
     private var statusText: String {
-        if language.code.lowercased().hasPrefix("es") {
+        if language.rawValue.lowercased().hasPrefix("es") {
             return isApplied ? "Aplicado" : "Disponible"
         }
         return isApplied ? "Applied" : "Available"
