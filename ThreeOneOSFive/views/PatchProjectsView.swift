@@ -194,7 +194,7 @@ struct PatchProjectsView: View {
                 Text(language.text("patch.restore_confirm_message"))
             }
             .onAppear(perform: consumeExternalImport)
-            .onChange(of: draftCoordinator.pendingExternalURL) { _ in
+            .onChange(of: draftCoordinator.importRequest?.id) { _ in
                 consumeExternalImport()
             }
             .onChange(of: store.items.map(\.id)) { _ in
@@ -205,8 +205,9 @@ struct PatchProjectsView: View {
     }
 
     private func consumeExternalImport() {
-        guard let url = draftCoordinator.consumeExternalImport() else { return }
-        store.importPackage(at: url)
+        guard let request = draftCoordinator.importRequest else { return }
+        draftCoordinator.clearImport()
+        store.importPackage(from: request.source)
     }
 
     private var bottomActionBar: some View {
