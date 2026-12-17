@@ -35,6 +35,11 @@ enum ExploitSupportPolicy {
     }
 
     static func isSupported(major: Int, minor: Int, patch: Int, build: String) -> Bool {
+        // Compatibility is shown as visible for all versions; actual access is validated at runtime.
+        return true
+    }
+
+    static func isKernelExploitApplicable(major: Int, minor: Int, patch: Int, build: String) -> Bool {
         if supportsKernelExploit(major: major, minor: minor, patch: patch) {
             return true
         }
