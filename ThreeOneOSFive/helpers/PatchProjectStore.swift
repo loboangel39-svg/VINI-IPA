@@ -59,13 +59,13 @@ final class PatchProjectStore: ObservableObject {
             log("remote: worker returned \(remotePatches.count) assigned patches")
             // Copiar patches descargados (Documents/RemotePatches/) a la ubicación
             // que lee PatchProjectLibrary (Application Support/PatchProjects/)
-            await copyDownloadedPatchesToLibrary()
+            await copyDownloadedPatchesToLibrary(allowOrphanCleanup: true)
             // Recargar la lista de patches desde el disco
             reload()
         } catch {
             log("remote: failed to load assigned patches - \(error.localizedDescription)")
             // Keep local patches on transient/auth errors; do not wipe the library.
-            await copyDownloadedPatchesToLibrary()
+            await copyDownloadedPatchesToLibrary(allowOrphanCleanup: false)
             await MainActor.run {
                 reload()
             }
@@ -76,7 +76,7 @@ final class PatchProjectStore: ObservableObject {
     // Copia los archivos .3105 descargados por PatchManager/PatchStorage
     // al directorio que escanea PatchProjectLibrary.load().
     // También elimina de PatchProjects/ los patches remotos que ya no están asignados.
-    private func copyDownloadedPatchesToLibrary() async {
+    private func copyDownloadedPatchesToLibrary(allowOrphanCleanup: Bool) async {
         let patchManager = PatchManager.shared
         let localIds = patchManager.localPatchIds()
 
@@ -110,6 +110,10 @@ final class PatchProjectStore: ObservableObject {
         // 2. Eliminar de PatchProjects/ los patches remotos que ya no están asignados
         //    Solo eliminamos archivos con formato "patch-<uuid>.3105" (patches remotos)
         //    No tocamos patches creados/importados localmente por el usuario
+        guard allowOrphanCleanup else {
+            log("patch: skipped orphan cleanup (sync not authoritative)")
+            return
+        }
         guard let existingFiles = try? FileManager.default.contentsOfDirectory(
             at: libraryRoot,
             includingPropertiesForKeys: nil,
