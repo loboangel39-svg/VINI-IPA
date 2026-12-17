@@ -64,8 +64,10 @@ final class PatchProjectStore: ObservableObject {
             reload()
         } catch {
             log("remote: failed to load assigned patches - \(error.localizedDescription)")
+            // Keep local patches on transient/auth errors; do not wipe the library.
+            await copyDownloadedPatchesToLibrary()
             await MainActor.run {
-                self.items = []
+                reload()
             }
         }
     }
