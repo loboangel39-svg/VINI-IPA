@@ -1,4 +1,4 @@
-import Foundation
+﻿import Foundation
 
 struct PatchStoreAlert: Identifiable {
     let id = UUID()
@@ -55,27 +55,64 @@ final class PatchProjectStore: ObservableObject {
     // Cargar patches asignados desde el Worker
     func loadAssignedPatches() async {
         do {
-            let remotePatches = try await RemotePatchService.shared.fetchAvailablePatches()
+            let remotePatches = try await fetchRemotePatchesWithReauth()
             log("remote: worker returned \(remotePatches.count) assigned patches")
-            // Copiar patches descargados (Documents/RemotePatches/) a la ubicación
-            // que lee PatchProjectLibrary (Application Support/PatchProjects/)
             await copyDownloadedPatchesToLibrary(allowOrphanCleanup: true)
-            // Recargar la lista de patches desde el disco
             reload()
+        } catch let error as RemotePatchError {
+            if case .unauthorized = error {
+                log("remote: unauthorized after reauth attempt; respecting server authority")
+                await clearRemotePatchesFromLibrary()
+                await MainActor.run { reload() }
+            } else {
+                log("remote: failed to load assigned patches - \(error.localizedDescription)")
+                await copyDownloadedPatchesToLibrary(allowOrphanCleanup: false)
+                await MainActor.run { reload() }
+            }
         } catch {
             log("remote: failed to load assigned patches - \(error.localizedDescription)")
-            // Keep local patches on transient/auth errors; do not wipe the library.
             await copyDownloadedPatchesToLibrary(allowOrphanCleanup: false)
-            await MainActor.run {
-                reload()
+            await MainActor.run { reload() }
+        }
+    }
+
+    private func fetchRemotePatchesWithReauth() async throws -> [RemotePatchInfo] {
+        do {
+            return try await RemotePatchService.shared.fetchAvailablePatches()
+        } catch let error as RemotePatchError {
+            guard case .unauthorized = error else { throw error }
+            let refreshed = await Self.trySilentRelogin()
+            guard refreshed else { throw error }
+            return try await RemotePatchService.shared.fetchAvailablePatches()
+        }
+    }
+
+    private static func trySilentRelogin() async -> Bool {
+        await withCheckedContinuation { continuation in
+            LoginManager.tryAutoLogin { success, _, _ in
+                continuation.resume(returning: success)
             }
         }
     }
 
-    // MARK: - Bridge: RemotePatches → PatchProjects
+    private func clearRemotePatchesFromLibrary() async {
+        guard let libraryRoot = try? PatchProjectLibrary.packageRootURL(),
+              let existingFiles = try? FileManager.default.contentsOfDirectory(
+                at: libraryRoot,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+              ) else { return }
+        for file in existingFiles where file.pathExtension.lowercased() == "3105" {
+            let name = file.deletingPathExtension().lastPathComponent
+            guard name.hasPrefix("patch-") else { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    // MARK: - Bridge: RemotePatches â†’ PatchProjects
     // Copia los archivos .3105 descargados por PatchManager/PatchStorage
     // al directorio que escanea PatchProjectLibrary.load().
-    // También elimina de PatchProjects/ los patches remotos que ya no están asignados.
+    // TambiÃ©n elimina de PatchProjects/ los patches remotos que ya no estÃ¡n asignados.
     private func copyDownloadedPatchesToLibrary(allowOrphanCleanup: Bool) async {
         let patchManager = PatchManager.shared
         let localIds = patchManager.localPatchIds()
@@ -85,13 +122,13 @@ final class PatchProjectStore: ObservableObject {
             return
         }
 
-        // 1. Copiar patches que sí están asignados
+        // 1. Copiar patches que sÃ­ estÃ¡n asignados
         var copied = 0
         for patchId in localIds {
             guard let data = patchManager.patchData(patchId) else { continue }
             let destURL = libraryRoot.appendingPathComponent("patch-\(patchId).3105")
 
-            // Solo escribir si el contenido cambió
+            // Solo escribir si el contenido cambiÃ³
             if let existingData = try? Data(contentsOf: destURL), existingData == data {
                 continue
             }
@@ -100,14 +137,14 @@ final class PatchProjectStore: ObservableObject {
                 try data.write(to: destURL, options: [.atomic, .completeFileProtection])
                 copied += 1
             } catch {
-                log("patch: failed to bridge patch \(patchId) — \(error.localizedDescription)")
+                log("patch: failed to bridge patch \(patchId) â€” \(error.localizedDescription)")
             }
         }
         if copied > 0 {
             log("patch: bridged \(copied) patches to PatchProjects directory")
         }
 
-        // 2. Eliminar de PatchProjects/ los patches remotos que ya no están asignados
+        // 2. Eliminar de PatchProjects/ los patches remotos que ya no estÃ¡n asignados
         //    Solo eliminamos archivos con formato "patch-<uuid>.3105" (patches remotos)
         //    No tocamos patches creados/importados localmente por el usuario
         guard allowOrphanCleanup else {
@@ -130,14 +167,14 @@ final class PatchProjectStore: ObservableObject {
 
             let patchId = String(name.dropFirst("patch-".count))
 
-            // Si este patch remoto ya no está en RemotePatches, eliminarlo
+            // Si este patch remoto ya no estÃ¡ en RemotePatches, eliminarlo
             if !remotePatchIds.contains(patchId) {
                 do {
                     try FileManager.default.removeItem(at: file)
                     removed += 1
                     log("patch: removed orphaned remote patch: \(patchId)")
                 } catch {
-                    log("patch: failed to remove orphaned patch \(patchId) — \(error.localizedDescription)")
+                    log("patch: failed to remove orphaned patch \(patchId) â€” \(error.localizedDescription)")
                 }
             }
         }
