@@ -44,7 +44,7 @@ final class PatchProjectStore: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 // Copiar patches descargados antes de recargar la UI
-                await self?.copyDownloadedPatchesToLibrary()
+                await self?.copyDownloadedPatchesToLibrary(allowOrphanCleanup: false)
                 self?.reload()
             }
         }
