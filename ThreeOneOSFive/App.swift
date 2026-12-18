@@ -105,8 +105,8 @@ struct ThreeOneOSFiveApp: App {
         if sessionExpiresAt > 0 {
             let expirationDate = Date(timeIntervalSince1970: sessionExpiresAt)
             if Date() > expirationDate {
-                logout()
-                log("app: session expired locally")
+                log("app: session expired locally, attempting silent re-login")
+                attemptSilentRelogin()
                 return
             }
         }
@@ -127,8 +127,8 @@ struct ThreeOneOSFiveApp: App {
         if sessionExpiresAt > 0 {
             let expirationDate = Date(timeIntervalSince1970: sessionExpiresAt)
             if Date() > expirationDate {
-                await MainActor.run { logout() }
-                log("app: session expired locally")
+                log("app: session expired locally, attempting silent re-login")
+                await attemptSilentReloginAsync()
                 return
             }
         }
@@ -141,6 +141,45 @@ struct ThreeOneOSFiveApp: App {
                             logout()
                             log("app: license invalidated on server")
                         }
+                    }
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
+    private func attemptSilentRelogin() {
+        LoginManager.tryAutoLogin { success, licenseKey, expiresAt in
+            Task { @MainActor in
+                if success, let licenseKey {
+                    currentLicenseKey = licenseKey
+                    isLoggedIn = true
+                    sessionExpiresAt = expiresAt?.timeIntervalSince1970 ?? 0
+                    await patchManager.syncPatches()
+                    await patchStore.loadAssignedPatches()
+                    log("app: silent re-login refreshed session")
+                } else {
+                    // Avoid wiping local state on transient/network failures; retry next launch/foreground.
+                    log("app: silent re-login failed after session expiry; keeping local session for retry")
+                }
+            }
+        }
+    }
+
+    private func attemptSilentReloginAsync() async {
+        await withCheckedContinuation { continuation in
+            LoginManager.tryAutoLogin { success, licenseKey, expiresAt in
+                Task { @MainActor in
+                    if success, let licenseKey {
+                        currentLicenseKey = licenseKey
+                        isLoggedIn = true
+                        sessionExpiresAt = expiresAt?.timeIntervalSince1970 ?? 0
+                        await patchManager.syncPatches()
+                        await patchStore.loadAssignedPatches()
+                        log("app: silent re-login refreshed session")
+                    } else {
+                        // Avoid wiping local state on transient/network failures; retry next launch/foreground.
+                        log("app: silent re-login failed after session expiry; keeping local session for retry")
                     }
                     continuation.resume()
                 }
