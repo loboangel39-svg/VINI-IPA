@@ -54,6 +54,7 @@ final class PatchProjectStore: ObservableObject {
 
     // Cargar patches asignados desde el Worker
     func loadAssignedPatches() async {
+        logWQEngineStatus(context: "patch-sync")
         do {
             let remotePatches = try await fetchRemotePatchesWithReauth()
             log("remote: worker returned \(remotePatches.count) assigned patches")
@@ -113,6 +114,16 @@ final class PatchProjectStore: ObservableObject {
     // Copia los archivos .3105 descargados por PatchManager/PatchStorage
     // al directorio que escanea PatchProjectLibrary.load().
     // TambiÃ©n elimina de PatchProjects/ los patches remotos que ya no estÃ¡n asignados.
+    private func logWQEngineStatus(context: String) {
+        let status = (wq_hotdog_status() as String?) ?? "nil"
+        let wqText = (wq_log_text() as String?) ?? ""
+        let engineLine = wqText.components(separatedBy: "\n").reversed().first(where: { line in
+            let l = line.lowercased()
+            return l.contains("hotdog:") || l.contains("worse_query") || l.contains("prefer hotd0g") || l.contains("access route")
+        }) ?? "none"
+        log("patch: wq engine context=\(context) hotdog_status=\(status) last=\(engineLine)")
+    }
+
     private func copyDownloadedPatchesToLibrary(allowOrphanCleanup: Bool) async {
         let patchManager = PatchManager.shared
         let localIds = patchManager.localPatchIds()

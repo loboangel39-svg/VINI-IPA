@@ -23,8 +23,9 @@ struct ThreeOneOSFiveApp: App {
         setupLogCapture()
         WQIntegratedInitialize()
         let wqRoute = Int(wq_access_route().rawValue)
+        let wqHotdog = (wq_hotdog_status() as String?) ?? "nil"
         log("app: 3105 launching - iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)) \(AppInfo.machineName)")
-        log("app: wq route=\(wqRoute)")
+        log("app: wq route=\(wqRoute) hotdog_status=\(wqHotdog)")
     }
 
     var body: some Scene {
