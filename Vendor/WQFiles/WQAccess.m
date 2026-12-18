@@ -565,12 +565,9 @@ static NSString *const kWQAccessRoutePref = @"WQAccessRoute";
 
 WQAccessRoute wq_access_route(void)
 {
-    if (![NSUserDefaults.standardUserDefaults objectForKey:kWQAccessRoutePref]) {
-        return WQAccessRoutePreferHotdog;
-    }
     NSInteger v = [NSUserDefaults.standardUserDefaults integerForKey:kWQAccessRoutePref];
-    if (v < WQAccessRouteAuto || v > WQAccessRouteWorseQueryOnly) return WQAccessRoutePreferHotdog;
-    return (WQAccessRoute)v;
+    if (v == WQAccessRouteWorseQueryOnly) return WQAccessRouteWorseQueryOnly;
+    return WQAccessRoutePreferHotdog;
 }
 
 static NSString *wq_access_route_label(WQAccessRoute route)
