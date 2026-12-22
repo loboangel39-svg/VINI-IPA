@@ -86,12 +86,27 @@ enum DevicePatchService {
         var roots: [String: URL] = [:]
 
         for bundleID in bundleIDs {
-            guard let path = AuthorizedCatalogService.shared.resolveContainerPath(bundleID: bundleID),
-                  ContainerStore.isApplicationContainerPath(path) else {
+            if let url = resolvedRootURL(bundleID: bundleID) {
+                roots[bundleID] = url
+                continue
+            }
+            // Cold-start/warmup race: refresh WQ identity once and retry.
+            wq_enumerate_invalidate()
+            wq_display_names_reset_miss()
+            wq_load_display_names()
+            guard let retryURL = resolvedRootURL(bundleID: bundleID) else {
                 throw PatchPackageError.targetAppUnavailable(bundleID)
             }
-            roots[bundleID] = PatchPathValidator.canonicalFileURL(URL(fileURLWithPath: path, isDirectory: true))
+            roots[bundleID] = retryURL
         }
         return try operation(roots)
+    }
+
+    private static func resolvedRootURL(bundleID: String) -> URL? {
+        guard let path = AuthorizedCatalogService.shared.resolveContainerPath(bundleID: bundleID),
+              ContainerStore.isApplicationContainerPath(path) else {
+            return nil
+        }
+        return PatchPathValidator.canonicalFileURL(URL(fileURLWithPath: path, isDirectory: true))
     }
 }
