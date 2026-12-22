@@ -42,7 +42,9 @@
 		3105B218 /* DevicePatchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105B118; };
 		3105B219 /* PatchProjectLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105B119; };
 		3105B220 /* PatchProjectStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105B120; };
-		3105B221 /* PatchProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105B121; };
+		3105B231 /* WardrobeModView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105B131; };
+		3105B232 /* WardrobeModWeb in Resources */ = {isa = PBXBuildFile; fileRef = 3105B132; };
+3105B221 /* PatchProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105B121; };
 		3105B222 /* PatchProjectEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105B122; };
 		3105C200 /* PatchDraftService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105C100; };
 		3105C201 /* PatchDraftCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105C101; };
@@ -171,7 +173,9 @@
 		3105B118 /* DevicePatchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePatchService.swift; sourceTree = "<group>"; };
 		3105B119 /* PatchProjectLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchProjectLibrary.swift; sourceTree = "<group>"; };
 		3105B120 /* PatchProjectStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchProjectStore.swift; sourceTree = "<group>"; };
-		3105B121 /* PatchProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchProjectsView.swift; sourceTree = "<group>"; };
+		3105B131 /* WardrobeModView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WardrobeModView.swift; sourceTree = "<group>"; };
+		3105B132 /* WardrobeModWeb */ = {isa = PBXFileReference; lastKnownFileType = folder; path = WardrobeModWeb; sourceTree = "<group>"; };
+3105B121 /* PatchProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchProjectsView.swift; sourceTree = "<group>"; };
 		3105B122 /* PatchProjectEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchProjectEditorView.swift; sourceTree = "<group>"; };
 		3105C100 /* PatchDraftService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchDraftService.swift; sourceTree = "<group>"; };
 		3105C101 /* PatchDraftCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchDraftCoordinator.swift; sourceTree = "<group>"; };
@@ -330,7 +334,8 @@
 				3105A407 /* Authentication */,
 				3105A120 /* Localizable.strings */,
 				3105A031 /* Assets.xcassets */,
-							AB1050020000000000000001 /* WQFilesResources.bundle */,
+				3105B132 /* WardrobeModWeb */,
+				AB1050020000000000000001 /* WQFilesResources.bundle */,
 );
 			path = ThreeOneOSFive;
 			sourceTree = "<group>";
@@ -373,6 +378,7 @@
 				3105I100 /* FilesTabControls.swift */,
 				3105I101 /* FilesTabSwitcherView.swift */,
 				3105B121 /* PatchProjectsView.swift */,
+				3105B131 /* WardrobeModView.swift */,
 				3105B122 /* PatchProjectEditorView.swift */,
 				3105C102 /* FolderPatchSelectionView.swift */,
 				3105E101 /* CleanerView.swift */,
@@ -628,7 +634,8 @@
 			files = (
 				3105A211,
 				3105A228,
-							AB1050020000000000000002 /* WQFilesResources.bundle in Resources */,
+				3105B232 /* WardrobeModWeb in Resources */,
+				AB1050020000000000000002 /* WQFilesResources.bundle in Resources */,
 );
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -667,6 +674,7 @@
 				3105B219,
 				3105B220,
 				3105B221,
+				3105B231,				3105B221,
 				3105B222,
 				3105C200,
 				3105C201,

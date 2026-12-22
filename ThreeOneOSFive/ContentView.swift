@@ -73,7 +73,7 @@ struct ContentView: View {
                             tabNavigation.select(section.rawValue)
                         }
                     } label: {
-                        Label(language.text(section.titleKey), systemImage: section.systemImage)
+                        Label(section == .wardrobeMod ? "Alok Mod" : language.text(section.titleKey), systemImage: section.systemImage)
                             .fontWeight(section.rawValue == tabNavigation.selectedTab ? .semibold : .regular)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
@@ -168,6 +168,7 @@ private extension AppSection {
         case .home: return "tab.home"
         case .files: return "tab.files"
         case .patches: return "tab.patches"
+        case .wardrobeMod: return "tab.wardrobe_mod"
         case .messages: return "tab.messages"
         case .config: return "tab.config"
         }
@@ -178,6 +179,7 @@ private extension AppSection {
         case .home: return "house.fill"
         case .files: return "folder.fill"
         case .patches: return "shippingbox.fill"
+        case .wardrobeMod: return "tshirt.fill"
         case .messages: return "bubble.left.fill"
         case .config: return "gearshape.fill"
         }

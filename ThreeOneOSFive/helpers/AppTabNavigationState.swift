@@ -4,6 +4,7 @@ enum AppSection: Int, CaseIterable, Identifiable {
     case home
     case files
     case patches
+    case wardrobeMod
     case messages
     case config
 
@@ -37,7 +38,7 @@ struct FeatureVisibility: Equatable {
             return configEnabled
         case .files:
             return false
-        case .home, .patches:
+        case .home, .patches, .wardrobeMod:
             return true
         }
     }
