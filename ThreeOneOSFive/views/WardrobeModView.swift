@@ -114,7 +114,7 @@ private final class WardrobeModWebModel: NSObject, ObservableObject, WKScriptMes
             sendResult(type: "apply", ok: false, message: "No se recibió el archivo del mod.")
             return
         }
-        let fileName = (body["fileName"] as? String).flatMap { .isEmpty ? nil :  } ?? "mod.bundle"
+        let fileName = (body["fileName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "mod.bundle"
 
         Task.detached(priority: .userInitiated) {
             do {
