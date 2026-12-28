@@ -17,6 +17,7 @@ struct PatchProjectsView: View {
     @State private var searchText = ""
     @State private var selectedIDs = Set<UUID>()
     @State private var isWorking = false
+    @State private var showAccessDiagnostics = false
 
     private var filteredItems: [PatchLibraryItem] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -113,6 +114,12 @@ struct PatchProjectsView: View {
                         } label: {
                             Label(language.text("patch.import"), systemImage: "square.and.arrow.down")
                         }
+                        Divider()
+                        Button {
+                            showAccessDiagnostics = true
+                        } label: {
+                            Label("Diagnóstico de acceso (provisional)", systemImage: "antenna.radiowaves.left.and.right")
+                        }
                     } label: {
                         if store.isBusy || isWorking {
                             ProgressView()
@@ -123,6 +130,9 @@ struct PatchProjectsView: View {
                     .disabled(store.isBusy || isWorking)
                     .accessibilityLabel(language.text("patch.add"))
                 }
+            }
+            .sheet(isPresented: $showAccessDiagnostics) {
+                AccessDiagnosticsSheet()
             }
             .sheet(isPresented: $showImporter) {
                 FileDocumentPicker(
@@ -437,5 +447,85 @@ private struct PatchUnlockView: View {
     private func unlock() {
         store.unlock(password: password)
         password = ""
+    }
+}
+
+private struct AccessDiagnosticsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: PatchProjectStore
+    @State private var rows: [String] = []
+    @State private var isRunning = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Estado WQ / token") {
+                    if rows.isEmpty {
+                        Text("Pulsa \"Probar descubrimiento\" para ver el estado actual.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                            Text(row)
+                                .font(.system(.footnote, design: .monospaced))
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Diagnóstico acceso")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cerrar") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isRunning ? "Probando..." : "Probar descubrimiento") {
+                        runProbe()
+                    }
+                    .disabled(isRunning)
+                }
+            }
+        }
+    }
+
+    private func runProbe() {
+        isRunning = true
+        Task.detached(priority: .userInitiated) {
+            var out: [String] = []
+            let route = Int(wq_access_route().rawValue)
+            let hotdog = (wq_hotdog_status() as String?) ?? "nil"
+            let namesLoaded = wq_display_names_loaded()
+            out.append("route=\(route)")
+            out.append("hotdog_status=\(hotdog)")
+            out.append("display_names_loaded=\(namesLoaded ? "true" : "false")")
+
+            let bundleIDs = await MainActor.run {
+                Array(Set(store.items.compactMap { $0.project?.allBundleIdentifiers }.flatMap { $0 })).sorted()
+            }
+            if bundleIDs.isEmpty {
+                out.append("bundles=(sin proyectos cargados)")
+            }
+            for bundleID in bundleIDs {
+                let path = AuthorizedCatalogService.shared.resolveContainerPath(bundleID: bundleID) ?? "nil"
+                out.append("bundle=\(bundleID)")
+                out.append("  resolved=\(path)")
+                if path != "nil" {
+                    var st = stat()
+                    let ok = wq_stat(path, &st)
+                    let err = errno
+                    out.append("  wq_stat=\(ok ? "ok" : "fail") errno=\(err)")
+                    if ok {
+                        let isDir = (st.st_mode & S_IFMT) == S_IFDIR
+                        out.append("  isDir=\(isDir ? "true" : "false")")
+                    }
+                    let grant = wq_grant(path)
+                    out.append("  wq_grant=\(grant ? "ok" : "fail")")
+                }
+            }
+            await MainActor.run {
+                rows = out
+                isRunning = false
+            }
+        }
     }
 }
