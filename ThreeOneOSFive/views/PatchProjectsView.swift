@@ -453,13 +453,32 @@ private struct PatchUnlockView: View {
 private struct AccessDiagnosticsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: PatchProjectStore
+    @State private var tokenRows: [String] = []
     @State private var rows: [String] = []
     @State private var isRunning = false
 
     var body: some View {
         NavigationStack {
             List {
-                Section("Estado WQ / token") {
+                Section {
+                    Text("Sección provisional. Muestra si se obtuvo el token concreto de acceso durante el descubrimiento. No cambia el parcheo, la autenticación ni los permisos de la app.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if tokenRows.isEmpty {
+                        Text("Pulsa \"Probar descubrimiento\" para ejecutar la comprobación actual.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(Array(tokenRows.enumerated()), id: \.offset) { _, row in
+                            Text(row)
+                                .font(.system(.footnote, design: .monospaced))
+                                .textSelection(.enabled)
+                        }
+                    }
+                } header: {
+                    Text("Archivos / acceso — Token MG (provisional)")
+                }
+
+                Section("Estado WQ / descubrimiento (provisional)") {
                     if rows.isEmpty {
                         Text("Pulsa \"Probar descubrimiento\" para ver el estado actual.")
                             .foregroundStyle(.secondary)
@@ -472,7 +491,7 @@ private struct AccessDiagnosticsSheet: View {
                     }
                 }
             }
-            .navigationTitle("Diagnóstico acceso")
+            .navigationTitle("Diagnóstico acceso (provisional)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -499,6 +518,18 @@ private struct AccessDiagnosticsSheet: View {
             out.append("hotdog_status=\(hotdog)")
             out.append("display_names_loaded=\(namesLoaded ? "true" : "false")")
 
+            // Ejecuta la misma ruta de token usada por el descubrimiento:
+            // legacy App Group Caches primero, race de respaldo solo si falla.
+            let probeTokenHandle = MGTokenAcquireAndRecord()
+            let tokenDiagRaw = (MGTokenLastDiagnostics() as? [String: Any]) ?? [:]
+            if probeTokenHandle >= 0 { MGTokenRelease(probeTokenHandle) }
+            let probeError = probeTokenHandle < 0 ? MGTokenDescriptionForError(probeTokenHandle) : ""
+            let tokenOut = AccessDiagnosticsSheet.formatTokenDiagnostics(
+                tokenDiagRaw,
+                probeHandle: probeTokenHandle,
+                probeError: probeError
+            )
+
             let bundleIDs = await MainActor.run {
                 Array(Set(store.items.compactMap { $0.project?.allBundleIdentifiers }.flatMap { $0 })).sorted()
             }
@@ -523,9 +554,80 @@ private struct AccessDiagnosticsSheet: View {
                 }
             }
             await MainActor.run {
+                tokenRows = tokenOut
                 rows = out
                 isRunning = false
             }
         }
+    }
+
+    private static func formatTokenDiagnostics(
+        _ diag: [String: Any],
+        probeHandle: Int64,
+        probeError: String
+    ) -> [String] {
+        func text(_ key: String) -> String {
+            guard let value = diag[key] else { return "-" }
+            if let array = value as? [Any] {
+                return array.isEmpty ? "-" : array.map { "\($0)" }.joined(separator: ",")
+            }
+            if let string = value as? String {
+                return string.isEmpty ? "-" : string
+            }
+            if let number = value as? NSNumber {
+                return number.stringValue
+            }
+            return "\(value)"
+        }
+        func flag(_ key: String) -> String {
+            guard let value = diag[key] else { return "-" }
+            if let number = value as? NSNumber { return number.boolValue ? "true" : "false" }
+            if let boolean = value as? Bool { return boolean ? "true" : "false" }
+            return "\(value)"
+        }
+        func flagsHex() -> String {
+            guard let number = diag["legacyFlags"] as? NSNumber else { return "-" }
+            return String(format: "0x%llx", number.unsignedLongLongValue)
+        }
+
+        let handle = (diag["handle"] as? NSNumber)?.int64Value ?? probeHandle
+        let achieved = handle >= 0
+        let legacyWin = (diag["legacyWin"] as? NSNumber)?.boolValue ?? false
+        let raceWin = (diag["raceWin"] as? NSNumber)?.boolValue ?? false
+
+        var lines: [String] = []
+        lines.append("token_access=\(achieved ? "OK" : "NO")")
+        lines.append("token_handle=\(handle)")
+        lines.append("token_mode=\(text("mode"))")
+        lines.append("os=\(text("os"))")
+        lines.append("legacy_win=\(legacyWin ? "true" : "false")")
+        lines.append("legacy_group=\(text("legacyGroup"))")
+        lines.append("legacy_flags=\(flagsHex())")
+        lines.append("legacy_tail=\(text("legacyTokenTail"))")
+        lines.append("race_attempted=\(flag("raceAttempted"))")
+        lines.append("race_win=\(raceWin ? "true" : "false")")
+        lines.append("race_group=\(text("raceGroup"))")
+        lines.append("race_attempts=\(text("raceAttempts"))")
+        lines.append("race_delay_us=\(text("raceDelay"))")
+        lines.append("parent_handle=\(text("parentHandle"))")
+        lines.append("parent_route=\(text("parentRoute"))")
+        lines.append("parent_class=\(text("parentTokenClass"))")
+        lines.append("parent_error=\(text("parentError"))")
+        lines.append("parent_status=\(text("parentStatus"))")
+        lines.append("can_race=\(flag("canRace"))")
+        lines.append("parent_write=\(text("parentWrite"))")
+        lines.append("token_path=\(text("tokenPath"))")
+        lines.append("token_tail=\(text("tokenTail"))")
+        lines.append("caches_writable=\(flag("cachesWritable"))")
+        lines.append("groups=\(text("groups"))")
+        lines.append("safe_groups=\(text("safeGroups"))")
+        lines.append("protected_groups=\(text("protectedGroups"))")
+        lines.append("legacy_groups=\(text("legacyGroups"))")
+        lines.append("error=\(text("error"))")
+        lines.append("error_code=\(text("errorCode"))")
+        if !probeError.isEmpty {
+            lines.append("probe_error=\(probeError)")
+        }
+        return lines
     }
 }
