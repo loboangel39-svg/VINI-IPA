@@ -513,10 +513,20 @@ struct AccessDiagnosticsSheet: View {
             var out: [String] = []
             let route = Int(wq_access_route().rawValue)
             let hotdog = (wq_hotdog_status() as String?) ?? "nil"
-            let namesLoaded = wq_display_names_loaded()
+            let namesBefore = wq_display_names_loaded()
+            wq_display_names_reset_miss()
+            let lsStoreFound = wq_discover_ls_store()
+            wq_load_display_names()
+            let namesAfter = wq_display_names_loaded()
+            let lsStore = UserDefaults.standard.string(forKey: "WQLaunchServicesStore") ?? "nil"
+            let lsContainers = wq_ls_container_paths(nil)?.count ?? 0
             out.append("route=\(route)")
             out.append("hotdog_status=\(hotdog)")
-            out.append("display_names_loaded=\(namesLoaded ? "true" : "false")")
+            out.append("ls_store_discovered=\(lsStoreFound ? "true" : "false")")
+            out.append("ls_store=\(lsStore)")
+            out.append("ls_container_paths=\(lsContainers)")
+            out.append("display_names_loaded_before=\(namesBefore ? "true" : "false")")
+            out.append("display_names_loaded_after=\(namesAfter ? "true" : "false")")
 
             // Ejecuta la misma ruta de token usada por el descubrimiento:
             // legacy App Group Caches primero, race de respaldo solo si falla.

@@ -240,6 +240,13 @@ BOOL wq_stat(NSString *path, struct stat *st);
 - (void)cancel;
 @end
 
+// VINI integration: look for the LaunchServices store when the shared
+// container scan never runs (for example hotd0g's direct listing with
+// Prefer hotd0g). Tries a direct listing of the InternalDaemon containers
+// first, then the bounded id search, validates the store through the
+// container provider and remembers it. Blocking: call off the main thread.
+BOOL wq_discover_ls_store(void);
+
 // Discovers direct children of dir by brute-forcing inode numbers with
 // fsgetpath (not sandbox-gated), the way KAMUI/bad_query_list do. Needs no
 // token on dir. maxInode bounds the scan (0 = up to the newest id on the
