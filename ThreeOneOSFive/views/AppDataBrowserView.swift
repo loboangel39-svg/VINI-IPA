@@ -4,14 +4,30 @@ import UIKit
 struct AppDataBrowserView: View {
     @Binding private var tabSession: FilesTabSession
     @StateObject private var browser = WQAppsBrowserHolder()
+    @State private var showAccessDiagnostics = false
 
     init(tabSession: Binding<FilesTabSession>) {
         _tabSession = tabSession
     }
 
     var body: some View {
-        WQAppsBrowserView(controller: browser.controller)
-            .ignoresSafeArea()
+        ZStack(alignment: .topTrailing) {
+            WQAppsBrowserView(controller: browser.controller)
+                .ignoresSafeArea()
+            Button {
+                showAccessDiagnostics = true
+            } label: {
+                Label("Diagnóstico (provisional)", systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .padding(.top, 54)
+            .padding(.trailing, 14)
+            .sheet(isPresented: $showAccessDiagnostics) {
+                AccessDiagnosticsSheet()
+            }
+        }
     }
 }
 

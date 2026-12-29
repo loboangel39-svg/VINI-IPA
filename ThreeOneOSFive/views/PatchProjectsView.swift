@@ -450,7 +450,7 @@ private struct PatchUnlockView: View {
     }
 }
 
-private struct AccessDiagnosticsSheet: View {
+struct AccessDiagnosticsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: PatchProjectStore
     @State private var tokenRows: [String] = []
@@ -619,6 +619,8 @@ private struct AccessDiagnosticsSheet: View {
         lines.append("token_path=\(text("tokenPath"))")
         lines.append("token_tail=\(text("tokenTail"))")
         lines.append("caches_writable=\(flag("cachesWritable"))")
+        lines.append("caches_readable=\(flag("cachesReadable"))")
+        lines.append("caches_read_error=\(text("cachesReadError"))")
         lines.append("groups=\(text("groups"))")
         lines.append("safe_groups=\(text("safeGroups"))")
         lines.append("protected_groups=\(text("protectedGroups"))")
