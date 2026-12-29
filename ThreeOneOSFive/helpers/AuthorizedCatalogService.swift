@@ -38,7 +38,7 @@ final class AuthorizedCatalogService: ObservableObject {
             defer {
                 if mgTokenHandle >= 0 { MGTokenRelease(mgTokenHandle) }
             }
-            let mgTokenDiag = (MGTokenLastDiagnostics() as? [String: Any]) ?? [:]
+            let mgTokenDiag: [String: Any] = MGTokenLastDiagnostics()
             let mgTokenMode = (mgTokenDiag["mode"] as? String) ?? "unknown"
             log("catalog: mgtoken handle=\(mgTokenHandle) mode=\(mgTokenMode)")
 

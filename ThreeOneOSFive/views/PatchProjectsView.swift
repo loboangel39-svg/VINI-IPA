@@ -521,9 +521,9 @@ private struct AccessDiagnosticsSheet: View {
             // Ejecuta la misma ruta de token usada por el descubrimiento:
             // legacy App Group Caches primero, race de respaldo solo si falla.
             let probeTokenHandle = MGTokenAcquireAndRecord()
-            let tokenDiagRaw = (MGTokenLastDiagnostics() as? [String: Any]) ?? [:]
+            let tokenDiagRaw: [String: Any] = MGTokenLastDiagnostics()
             if probeTokenHandle >= 0 { MGTokenRelease(probeTokenHandle) }
-            let probeError = probeTokenHandle < 0 ? MGTokenDescriptionForError(probeTokenHandle) : ""
+            let probeError: String = probeTokenHandle < 0 ? MGTokenDescriptionForError(probeTokenHandle) : ""
             let tokenOut = AccessDiagnosticsSheet.formatTokenDiagnostics(
                 tokenDiagRaw,
                 probeHandle: probeTokenHandle,
@@ -627,6 +627,18 @@ private struct AccessDiagnosticsSheet: View {
         lines.append("error_code=\(text("errorCode"))")
         if !probeError.isEmpty {
             lines.append("probe_error=\(probeError)")
+        }
+        lines.append("parent_released=\(flag("parentReleased"))")
+        if let all = diag["lines"] as? [Any], !all.isEmpty {
+            lines.append("lines=\(all.count)")
+            for (index, entry) in all.enumerated() {
+                lines.append("  [\(index)] \(entry)")
+            }
+        } else if let tail = diag["linesTail"] as? [Any], !tail.isEmpty {
+            lines.append("lines_tail=\(tail.count)")
+            for (index, entry) in tail.enumerated() {
+                lines.append("  [\(index)] \(entry)")
+            }
         }
         return lines
     }
