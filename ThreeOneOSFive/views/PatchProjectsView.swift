@@ -561,7 +561,7 @@ private struct AccessDiagnosticsSheet: View {
         }
     }
 
-    private static func formatTokenDiagnostics(
+    private nonisolated static func formatTokenDiagnostics(
         _ diag: [String: Any],
         probeHandle: Int64,
         probeError: String
@@ -587,7 +587,7 @@ private struct AccessDiagnosticsSheet: View {
         }
         func flagsHex() -> String {
             guard let number = diag["legacyFlags"] as? NSNumber else { return "-" }
-            return String(format: "0x%llx", number.unsignedLongLongValue)
+            return String(format: "0x%llx", number.uint64Value)
         }
 
         let handle = (diag["handle"] as? NSNumber)?.int64Value ?? probeHandle
